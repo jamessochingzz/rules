@@ -23,6 +23,9 @@ dns:
     - https://dns.alidns.com/dns-query
     - https://doh.pub/dns-query
   forward:
+    - ssid:
+        match: "CoolK1D"
+        value: system  
     - domain_wildcard:
         match: "*"
         value: Upstreams
