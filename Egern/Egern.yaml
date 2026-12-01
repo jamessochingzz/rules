@@ -156,7 +156,7 @@ policy_groups:
     - Singapore
     - Taiwan
     flatten: true
-    filter: Emby|DIRECT
+    filter: DIRECT|Emby
     hidden: false
     icon: https://raw.githubusercontent.com/jamessochingzz/rules/refs/heads/main/Icon/%23000000/Emby.png
 - select:
