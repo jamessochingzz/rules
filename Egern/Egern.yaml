@@ -60,7 +60,6 @@ policy_groups:
     - Japan
     - Singapore
     - Taiwan
-    - Nigeria
     flatten: false
     hidden: false
     icon: https://raw.githubusercontent.com/jamessochingzz/rules/refs/heads/main/Icon/%23000000/Netflix.png
@@ -339,15 +338,6 @@ policy_groups:
     filter: 台湾|TW
     hidden: false
     icon: https://raw.githubusercontent.com/jamessochingzz/rules/refs/heads/main/Icon/%23000000/Taiwan.png
-- fallback:
-    name: Nigeria
-    policies:
-    - PROXY
-    flatten: true
-    filter: 尼日利亚|NG
-    interval: 86400
-    timeout: 5
-    hidden: true
 
 rules:
 - ssid:
