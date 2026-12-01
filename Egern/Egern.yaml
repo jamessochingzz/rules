@@ -126,7 +126,6 @@ policy_groups:
     - Japan
     - Singapore
     - Taiwan
-    - VPS
     flatten: false
     hidden: false
     icon: https://raw.githubusercontent.com/jamessochingzz/rules/refs/heads/main/Icon/%23000000/Rocket.png
@@ -140,7 +139,6 @@ policy_groups:
     - Japan
     - Singapore
     - Taiwan
-    - VPS
     flatten: false
     hidden: false
     icon: https://raw.githubusercontent.com/jamessochingzz/rules/refs/heads/main/Icon/%23000000/Emby.png
@@ -181,7 +179,6 @@ policy_groups:
     - Japan
     - Singapore
     - Taiwan
-    - VPS
     flatten: false
     hidden: false
     icon: https://raw.githubusercontent.com/jamessochingzz/rules/refs/heads/main/Icon/%23000000/Lab.png
@@ -195,7 +192,6 @@ policy_groups:
     - Japan
     - Singapore
     - Taiwan
-    - VPS
     flatten: false
     hidden: false
     icon: https://raw.githubusercontent.com/jamessochingzz/rules/refs/heads/main/Icon/%23000000/Telegram.png
