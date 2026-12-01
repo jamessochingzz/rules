@@ -11,6 +11,8 @@ proxy_latency_test_url: http://cp.cloudflare.com/generate_204
 direct_latency_test_url: http://cp.cloudflare.com/generate_204
 bypass_tunnel_proxy:
 - 192.168.0.0/16
+- 10.0.0.0/8
+- 172.16.0.0/12
 
 dns:
   bootstrap:
