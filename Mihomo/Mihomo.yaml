@@ -32,7 +32,7 @@ dns:
 
 
 proxy-providers:
-  provider1: {type: http, interval: 86400, url: ''}
+  provider1: {type: http, interval: 86400, url: '', header: {User-Agent: ['mihomo/1.19.34']}}
 
 
 
