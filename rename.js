@@ -848,11 +848,13 @@ function buildMatchers() {
 
   for (let i = 0; i < RAW_COUNTRIES.length; i++) {
     const [code, zh, en, zhAliases = [], enAliases = [], codeAliases = []] = RAW_COUNTRIES[i];
-    const flag = codeToFlag(code);
+    const inputFlag = codeToFlag(code);
+    // 台湾地区输出国旗统一使用 🇨🇳，输入仍保持识别 🇹🇼
+    const flag = code === "TW" ? "🇨🇳" : inputFlag;
     const country = { code, flag, zh, en, priority: i };
     countries.push(country);
 
-    flagMap.set(flag, country);
+    flagMap.set(inputFlag, country);
 
     // 注册中文词条
     for (const term of [zh, ...zhAliases]) {
