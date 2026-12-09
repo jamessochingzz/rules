@@ -809,6 +809,15 @@ const FLAG_PAIR_REG = /\uD83C[\uDDE6-\uDDFF]\uD83C[\uDDE6-\uDDFF]/g;
 const DATA_UNIT_REG = /\d+(?:\.\d+)?\s*[GMKT]B(?=$|[^A-Za-z])/gi;
 const DOTTED_CODE_REG = /(^|[^A-Za-z])(U\.S\.A\.?|U\.S\.|U\.K\.)(?=$|[^A-Za-z])/gi;
 const ASCII_TOKEN_REG = /[A-Za-z]+/g;
+const EMBY_TEXT_REG = /(?:^|[^A-Za-z])emby(?=$|[^A-Za-z])/i;
+const EMBY_COUNTRY = {
+  code: "Emby",
+  flag: "🎬",
+  zh: "Emby",
+  en: "Emby",
+  priority: RAW_COUNTRIES.length,
+  isSpecial: true,
+};
 
 // ==================== 预编译高性能匹配引擎 ====================
 
@@ -888,7 +897,8 @@ function buildMatchers() {
 
   function matchZh(name) {
     const m = zhReg.exec(name);
-    return m ? zhMap.get(m[0]) || null : null;
+    if (m) return zhMap.get(m[0]) || null;
+    return EMBY_TEXT_REG.test(name) ? EMBY_COUNTRY : null;
   }
 
   function matchFlag(name) {
@@ -898,13 +908,13 @@ function buildMatchers() {
       const found = flagMap.get(m[0]);
       if (found) return found;
     }
-    return null;
+    return name.includes(EMBY_COUNTRY.flag) ? EMBY_COUNTRY : null;
   }
 
   function matchEn(name) {
     const m = enReg.exec(name);
-    if (!m) return null;
-    return enMap.get(normalizeEnKey(m[1])) || null;
+    if (m) return enMap.get(normalizeEnKey(m[1])) || null;
+    return EMBY_TEXT_REG.test(name) ? EMBY_COUNTRY : null;
   }
 
   function matchCode(name) {
@@ -934,7 +944,7 @@ function buildMatchers() {
         }
       }
     }
-    return bestUpper || bestLower || null;
+    return bestUpper || bestLower || (EMBY_TEXT_REG.test(name) ? EMBY_COUNTRY : null);
   }
 
   return { zh: matchZh, flag: matchFlag, en: matchEn, code: matchCode };
@@ -949,13 +959,16 @@ function getMatchers(noCache) {
 }
 
 function matchCountry(name, modes, matchers) {
+  let fallback = null;
   for (const mode of modes) {
     const fn = matchers[mode];
     if (!fn) continue;
     const found = fn(name);
-    if (found) return found;
+    if (!found) continue;
+    if (!found.isSpecial) return found;
+    if (!fallback) fallback = found;
   }
-  return null;
+  return fallback;
 }
 
 function matchCustomLabels(name, keepRules) {
@@ -1013,7 +1026,12 @@ function operator(proxies) {
     }
 
     // 3. 提取自定义保留字段与倍率标识
-    const customs = matchCustomLabels(rawName, keepRules);
+    const outValuesLower = new Set(
+      outFields.map((f) => (country[f] ? country[f].toLowerCase() : ""))
+    );
+    const customs = matchCustomLabels(rawName, keepRules).filter(
+      (label) => !country.isSpecial || !outValuesLower.has(label.toLowerCase())
+    );
     const rate = keepRate ? extractRate(rawName) : "";
     const customKey = customs.join("\0");
 
@@ -1039,8 +1057,13 @@ function operator(proxies) {
         const parts = [];
 
         if (providerTag) parts.push(providerTag);
+        const emittedOut = new Set();
         for (const field of outFields) {
-          if (country[field]) parts.push(country[field]);
+          const val = country[field];
+          if (val && !emittedOut.has(val)) {
+            parts.push(val);
+            emittedOut.add(val);
+          }
         }
         if (customs.length > 0) parts.push(customs.join(" "));
         parts.push(String(i + 1).padStart(2, "0"));
