@@ -1048,9 +1048,9 @@ function operator(proxies) {
     group.push({ proxy, country, customs, rate });
   }
 
-  // 4. 组装最终节点名：[provider] out组合 自定义保留 序号 倍率保留
+  // 4. 组装最终节点名：[provider] out组合 自定义保留 序号 倍率保留（Emby 节点排在正常国家节点之后）
   const result = [];
-  for (const subGroups of countryGroups.values()) {
+  function emitSubGroups(subGroups) {
     for (const group of subGroups.values()) {
       for (let i = 0; i < group.length; i++) {
         const { proxy, country, customs, rate } = group[i];
@@ -1073,6 +1073,18 @@ function operator(proxies) {
         result.push(proxy);
       }
     }
+  }
+
+  let embySubGroups = null;
+  for (const [code, subGroups] of countryGroups.entries()) {
+    if (code === EMBY_COUNTRY.code) {
+      embySubGroups = subGroups;
+      continue;
+    }
+    emitSubGroups(subGroups);
+  }
+  if (embySubGroups) {
+    emitSubGroups(embySubGroups);
   }
 
   if (unmatchedProxies.length > 0) {
