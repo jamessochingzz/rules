@@ -4,7 +4,9 @@
  * 输出格式：
  *   [provider] 国家/国旗(由 out= 组合决定) 自定义保留 序号 倍率保留
  *   示例（out=flag+zh）：[机场A] 🇭🇰 香港 IPLC GPT 01 2x
- *   同国家下，不同自定义保留分组各自独立从 01 开始编号（如 香港 01/02、香港 IPLC 01/02、香港 家宽 01/02）
+ *   - 同国家下，不同自定义保留分组各自独立从 01 开始编号（如 香港 01/02、香港 IPLC 01/02、香港 家宽 01/02）
+ *   - 支持 Emby 节点兜底识别（Emby / 🎬），flag 输出 🎬，zh/en/code 输出 Emby，且统一排在正常国家节点之后
+ *   - 台湾地区输入识别 🇹🇼，输出国旗统一使用 🇨🇳
  *
  * 用法：
  *   在 Sub-Store「脚本操作」中添加本脚本链接，并通过 # 拼接参数，多参数用 & 连接：
@@ -82,7 +84,8 @@ const VALID_FORMATS = new Set(["zh", "en", "code", "flag"]);
 function parseFormatList(value, defaultList) {
   if (typeof value !== "string" || !value.trim()) return defaultList;
   const list = [];
-  for (const part of safeDecode(value).split(/[+,]/)) {
+  // 兼容 '+'、',' 以及部分解析器将 '+' 转成空格的情况
+  for (const part of safeDecode(value).split(/[+,\s]+/)) {
     const item = part.trim().toLowerCase();
     if (VALID_FORMATS.has(item) && !list.includes(item)) {
       list.push(item);
@@ -115,6 +118,7 @@ function parseKeepRules(value) {
   // 优先按原始 '+' 拆分（允许关键词本身以 %2B 传入，如 Disney%2B）
   const segments = raw.includes("+") ? raw.split("+") : safeDecode(raw).split("+");
   const rules = [];
+  const seenPairs = new Set();
   for (const seg of segments) {
     const item = safeDecode(seg).trim();
     if (!item) continue;
@@ -127,14 +131,22 @@ function parseKeepRules(value) {
     }
     if (!from) continue;
 
+    const pairKey = `${from.toLowerCase()}\0${to}`;
+    if (seenPairs.has(pairKey)) continue;
+    seenPairs.add(pairKey);
+
     const escaped = escapeRegExp(from);
-    const startsWithAscii = /^[A-Za-z]/.test(from);
-    const endsWithAscii = /[A-Za-z]$/.test(from);
-    const pattern =
-      (startsWithAscii ? "(?:^|[^A-Za-z])" : "") +
-      escaped +
-      (endsWithAscii ? "(?=$|[^A-Za-z])" : "");
-    const primaryReg = new RegExp(pattern, "i");
+    const leftBoundary = /^[A-Za-z]/.test(from)
+      ? "(?:^|[^A-Za-z])"
+      : /^[0-9]/.test(from)
+        ? "(?:^|[^0-9])"
+        : "";
+    const rightBoundary = /[A-Za-z]$/.test(from)
+      ? "(?=$|[^A-Za-z])"
+      : /[0-9]$/.test(from)
+        ? "(?=$|[^0-9])"
+        : "";
+    const primaryReg = new RegExp(`${leftBoundary}${escaped}${rightBoundary}`, "i");
 
     // 针对全大写英文缩写（如 GPT / AI），额外允许匹配驼峰写法（ChatGPT / OpenAI），同时避免误伤 Taiwan 等小写片段
     const camelReg =
@@ -154,7 +166,7 @@ function transit(suffix, prefixes = "深沪滬呼京广廣杭中粤粵") {
 // ==================== 清理规则 ====================
 
 const INVALID_ZH_REG =
-  /套餐|到期|过期|已用|剩余|有效|版本|失联|官网|官方|网址|网站|官址|备用|电报群|交流群|通知群|客服|获取|订阅|流量|机场|下次|联系|邮箱|工单|学术|拉取|重置|公告|通知|更新|频道|导航|发布页|永久域名|邀请|返利|教程|客户端|测试|群(?!岛|島)/;
+  /套餐|到期|过期|過期|已用|剩余|剩餘|有效|版本|失联|失聯|官网|官網|官方|网址|網址|网站|網站|官址|备用|備用|客服|获取|獲取|订阅|訂閱|流量|下次|联系|聯繫|邮箱|郵箱|工单|工單|学术研究|學術研究|拉取|重置|公告|通知|更新|频道|頻道|导航|導航|发布页|發布頁|永久域名|邀请|邀請|返利|教程|客户端|客戶端|说明|說明|测试|測試|群(?!岛|島)/;
 
 const INVALID_EN_REG =
   /(?:^|[^A-Za-z])(?:expire|expired|used|total|traffic|remaining|left|valid|official|website|backup|group|support|subscription|next|contact|email|ticket|notice|reset|renew|plan|quota|domain|channel|telegram|test)(?=$|[^A-Za-z])/i;
@@ -189,14 +201,17 @@ const SUPERSCRIPT_DIGIT_MAP = {
   "⁹": "9",
   "·": ".",
   "‧": ".",
+  "˙": ".",
+  "⋅": ".",
   ".": ".",
 };
 
-const RATE_SUPER_PREFIX_REG = /ˣ([⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[·‧.][⁰¹²³⁴⁵⁶⁷⁸⁹]+)?)/;
-const RATE_SUPER_SUFFIX_REG = /([⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[·‧.][⁰¹²³⁴⁵⁶⁷⁸⁹]+)?)ˣ/;
+const RATE_SUPER_PREFIX_REG = /ˣ([⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[·‧˙⋅.][⁰¹²³⁴⁵⁶⁷⁸⁹]+)?)/;
+const RATE_SUPER_SUFFIX_REG = /([⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[·‧˙⋅.][⁰¹²³⁴⁵⁶⁷⁸⁹]+)?)ˣ/;
 const RATE_CN_PREFIX_REG = /倍率\s*[:：]?\s*(\d+(?:\.\d+)?)/;
-const RATE_SUFFIX_REG = /(?:^|[^A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(?:倍率|倍|×|[xX](?=$|[^A-Za-z0-9]))/;
-const RATE_TIMES_PREFIX_REG = /×\s*(\d+(?:\.\d+)?)/;
+// x/X/× 后缀要求紧贴数字（避免把 "01 ×2" / "01 × 2" 的序号 01 误当作倍率 1），倍/倍率允许空格
+const RATE_SUFFIX_REG = /(?:^|[^A-Za-z0-9.])(\d+(?:\.\d+)?)(?:\s*(?:倍率|倍)|[×xX](?=$|[^A-Za-z0-9]))/;
+const RATE_TIMES_PREFIX_REG = /(?:^|[^A-Za-z0-9.])×\s*(\d+(?:\.\d+)?)(?=$|[^A-Za-z0-9])/;
 // x/X 前缀要求非字母开头且不把 x01/x02 这类前导零序号误判为倍率
 const RATE_X_PREFIX_REG = /(?:^|[^A-Za-z0-9.])[xX]\s*((?:0\.\d+|[1-9]\d*(?:\.\d+)?))(?=$|[^A-Za-z0-9])/;
 
@@ -216,22 +231,22 @@ function formatRate(numStr) {
 
 function extractRate(name) {
   if (!name) return "";
-  let m;
+  let m, res;
 
   m = RATE_SUPER_PREFIX_REG.exec(name) || RATE_SUPER_SUFFIX_REG.exec(name);
-  if (m) return formatRate(decodeSuperscriptNum(m[1]));
+  if (m && (res = formatRate(decodeSuperscriptNum(m[1])))) return res;
 
   m = RATE_CN_PREFIX_REG.exec(name);
-  if (m) return formatRate(m[1]);
+  if (m && (res = formatRate(m[1]))) return res;
 
   m = RATE_SUFFIX_REG.exec(name);
-  if (m) return formatRate(m[1]);
+  if (m && (res = formatRate(m[1]))) return res;
 
   m = RATE_TIMES_PREFIX_REG.exec(name);
-  if (m) return formatRate(m[1]);
+  if (m && (res = formatRate(m[1]))) return res;
 
   m = RATE_X_PREFIX_REG.exec(name);
-  if (m) return formatRate(m[1]);
+  if (m && (res = formatRate(m[1]))) return res;
 
   return "";
 }
@@ -246,21 +261,36 @@ const RAW_COUNTRIES = [
     "HK",
     "香港",
     "Hong Kong",
-    ["港岛", "九龙", "沙田", "荃湾", ...transit("港", "深沪滬呼京广廣杭中粤粵莞珠")],
-    ["Hongkong"],
+    ["港岛", "港島", "香港岛", "九龙", "九龍", "沙田", "荃湾", "荃灣", "将军澳", "將軍澳", "葵涌", ...transit("港", "深沪滬呼京广廣杭中粤粵莞珠")],
+    [],
     ["HKG"],
   ],
   [
-    "TW",
-    "台湾",
-    "Taiwan",
+    "US",
+    "美国",
+    "United States",
     [
-      "臺灣", "台北", "臺北", "新北", "新台", "桃园", "桃園", "新竹",
-      "台中", "臺中", "台南", "臺南", "高雄", "彰化", "花莲", "花蓮",
-      ...transit("台", "深沪滬呼京广廣杭粤粵"),
+      "美國", "美西", "美东", "美東", "美中", "西海岸", "东海岸", "東海岸",
+      "洛杉矶", "洛杉磯", "圣何塞", "聖何塞", "圣荷西", "聖荷西", "圣克拉拉", "聖克拉拉",
+      "弗里蒙特", "硅谷", "矽谷", "西雅图", "西雅圖", "旧金山", "舊金山", "三藩市", "三藩",
+      "达拉斯", "達拉斯", "芝加哥", "纽约", "紐約", "阿什本", "凤凰城", "鳳凰城",
+      "亚特兰大", "亞特蘭大", "迈阿密", "邁阿密", "波特兰", "波特蘭", "俄勒冈", "俄勒岡",
+      "奥勒冈", "奧勒岡", "哥伦布", "哥倫布", "密歇根", "拉斯维加斯", "盐湖城", "丹佛",
+      "休斯顿", "休士頓", "奥斯汀", "奧斯汀", "波士顿", "波士頓", "华盛顿", "華盛頓",
+      "弗吉尼亚", "弗吉尼亞", "新泽西", "新澤西", "水牛城", "夏威夷", "檀香山", "费城", "費城",
+      "堪萨斯",
+      ...transit("美"),
     ],
-    ["Taipei", "New Taipei", "Taoyuan", "Hsinchu", "Taichung", "Tainan", "Kaohsiung", "Changhua"],
-    ["TPE"],
+    [
+      "America", "Los Angeles", "San Jose", "Silicon Valley", "Seattle", "San Francisco",
+      "Dallas", "Chicago", "New York", "Ashburn", "Phoenix", "Atlanta", "Miami",
+      "Portland", "Oregon", "Virginia", "Washington", "Columbus", "Michigan",
+      "Las Vegas", "Denver", "Houston", "Austin", "Boston", "New Jersey", "California",
+      "Texas", "Santa Clara", "Fremont", "Buffalo", "Salt Lake City", "Newark",
+      "Piscataway", "Reston", "Manassas", "Secaucus", "San Diego", "Minneapolis",
+      "Kansas", "Hawaii", "Honolulu", "Philadelphia",
+    ],
+    ["USA", "LAX", "SJC", "SFO", "SEA", "DFW", "ORD", "JFK", "EWR", "IAD", "MIA", "ATL"],
   ],
   [
     "JP",
@@ -268,51 +298,41 @@ const RAW_COUNTRIES = [
     "Japan",
     [
       "东京", "東京", "大阪", "大坂", "名古屋", "福冈", "福岡", "札幌", "埼玉", "冲绳", "沖繩",
+      "神户", "神戶", "千叶", "千葉", "横滨", "橫濱", "京都", "关西", "關西", "关东", "關東",
       ...transit("日", "深沪滬呼京广廣杭中辽遼粤粵"),
     ],
-    ["Tokyo", "Osaka", "Nagoya", "Fukuoka", "Sapporo", "Saitama", "Okinawa"],
+    ["Tokyo", "Osaka", "Nagoya", "Fukuoka", "Sapporo", "Saitama", "Okinawa", "Kobe", "Yokohama", "Kyoto", "Chiba", "Kansai"],
     ["NRT", "HND", "KIX"],
   ],
   [
     "SG",
     "新加坡",
     "Singapore",
-    ["狮城", "獅城", "星加坡", "星洲", ...transit("新", "深沪滬呼京广廣杭粤粵")],
+    ["狮城", "獅城", "星加坡", "星洲", "星国", "星國", ...transit("新", "深沪滬呼京广廣杭粤粵")],
     [],
     ["SIN"],
   ],
   [
-    "US",
-    "美国",
-    "United States",
+    "TW",
+    "台湾",
+    "Taiwan",
     [
-      "美國", "美西", "美东", "美東", "美中",
-      "洛杉矶", "洛杉磯", "圣何塞", "聖何塞", "圣荷西", "聖荷西", "硅谷", "矽谷",
-      "西雅图", "西雅圖", "旧金山", "舊金山", "三藩市", "三藩", "达拉斯", "達拉斯",
-      "芝加哥", "纽约", "紐約", "阿什本", "凤凰城", "鳳凰城", "亚特兰大", "亞特蘭大",
-      "迈阿密", "邁阿密", "波特兰", "波特蘭", "俄勒冈", "俄勒岡", "哥伦布", "哥倫布",
-      "密歇根", "拉斯维加斯", "盐湖城", "丹佛", "休斯顿", "休士頓", "波士顿", "波士頓",
-      "华盛顿", "華盛頓", "弗吉尼亚", "弗吉尼亞", "新泽西", "新澤西",
-      ...transit("美"),
+      "臺灣", "台北", "臺北", "新北", "新台", "桃园", "桃園", "新竹",
+      "台中", "臺中", "台南", "臺南", "高雄", "彰化", "花莲", "花蓮", "苗栗",
+      ...transit("台", "深沪滬呼京广廣杭粤粵"),
     ],
-    [
-      "America", "Los Angeles", "San Jose", "Silicon Valley", "Seattle", "San Francisco",
-      "Dallas", "Chicago", "New York", "Ashburn", "Phoenix", "Atlanta", "Miami",
-      "Portland", "Oregon", "Virginia", "Washington", "Columbus", "Michigan",
-      "Las Vegas", "Denver", "Houston", "Boston", "New Jersey", "California",
-      "Texas", "Santa Clara", "Fremont", "Buffalo", "Salt Lake City",
-    ],
-    ["USA", "LAX", "SJC", "SFO", "SEA", "DFW", "ORD", "JFK", "EWR", "IAD", "MIA", "ATL"],
+    ["Taipei", "New Taipei", "Taoyuan", "Hsinchu", "Taichung", "Tainan", "Kaohsiung", "Changhua", "HiNet"],
+    ["TPE"],
   ],
   [
     "KR",
     "韩国",
     "South Korea",
     [
-      "韓國", "南韩", "南韓", "首尔", "首爾", "汉城", "漢城", "釜山", "仁川", "春川", "大田", "光州", "大邱",
+      "韓國", "南韩", "南韓", "首尔", "首爾", "汉城", "漢城", "釜山", "仁川", "春川", "大田", "光州", "大邱", "水原",
       ...transit("韩", "深沪滬呼京广廣杭中辽遼"),
     ],
-    ["Korea", "Seoul", "Busan", "Incheon", "Inchon", "Chuncheon", "Daejeon", "Gwangju", "Daegu"],
+    ["Korea", "Seoul", "Busan", "Incheon", "Inchon", "Chuncheon", "Daejeon", "Gwangju", "Daegu", "Suwon"],
     ["ROK", "ICN"],
   ],
   [
@@ -320,10 +340,10 @@ const RAW_COUNTRIES = [
     "英国",
     "United Kingdom",
     [
-      "英國", "伦敦", "倫敦", "曼彻斯特", "曼徹斯特", "伯明翰", "格拉斯哥", "考文垂",
+      "英國", "伦敦", "倫敦", "曼彻斯特", "曼徹斯特", "伯明翰", "格拉斯哥", "考文垂", "爱丁堡", "愛丁堡",
       ...transit("英", "深沪滬呼京广廣杭"),
     ],
-    ["Great Britain", "Britain", "England", "London", "Manchester", "Birmingham", "Glasgow", "Coventry"],
+    ["Great Britain", "Britain", "England", "London", "Manchester", "Birmingham", "Glasgow", "Coventry", "Edinburgh", "Milton Keynes", "Maidenhead", "Slough"],
     ["UK", "LHR"],
   ],
   [
@@ -331,10 +351,10 @@ const RAW_COUNTRIES = [
     "德国",
     "Germany",
     [
-      "德國", "德意志", "法兰克福", "法蘭克福", "柏林", "慕尼黑", "杜塞尔多夫", "杜塞爾多夫", "纽伦堡", "紐倫堡", "汉堡", "漢堡",
+      "德國", "德意志", "法兰克福", "法蘭克福", "法福", "柏林", "慕尼黑", "杜塞尔多夫", "杜塞爾多夫", "纽伦堡", "紐倫堡", "汉堡", "漢堡",
       ...transit("德", "深沪滬呼京广廣杭"),
     ],
-    ["Deutschland", "Frankfurt", "Berlin", "Munich", "Düsseldorf", "Dusseldorf", "Nuremberg", "Hamburg"],
+    ["Deutschland", "Frankfurt", "Berlin", "Munich", "Düsseldorf", "Dusseldorf", "Nuremberg", "Nürnberg", "Nurnberg", "Hamburg", "Falkenstein", "Duisburg"],
     ["FRA"],
   ],
   [
@@ -342,7 +362,7 @@ const RAW_COUNTRIES = [
     "法国",
     "France",
     ["法國", "巴黎", "马赛", "馬賽", "斯特拉斯堡", "史特拉斯堡", "里昂"],
-    ["Paris", "Marseille", "Strasbourg", "Strassbourg", "Lyon"],
+    ["Paris", "Marseille", "Strasbourg", "Strassbourg", "Lyon", "Gravelines", "Roubaix"],
     ["CDG"],
   ],
   [
@@ -350,15 +370,15 @@ const RAW_COUNTRIES = [
     "荷兰",
     "Netherlands",
     ["荷蘭", "阿姆斯特丹", "鹿特丹"],
-    ["Holland", "Amsterdam", "Rotterdam"],
+    ["Holland", "Amsterdam", "Rotterdam", "Eygelshoven"],
     ["AMS"],
   ],
   [
     "CA",
     "加拿大",
     "Canada",
-    ["多伦多", "多倫多", "温哥华", "溫哥華", "蒙特利尔", "蒙特婁"],
-    ["Toronto", "Vancouver", "Montreal"],
+    ["多伦多", "多倫多", "温哥华", "溫哥華", "蒙特利尔", "蒙特婁", "卡尔加里", "卡爾加里", "渥太华", "渥太華"],
+    ["Toronto", "Vancouver", "Montreal", "Calgary", "Ottawa", "Beauharnois"],
     ["YYZ", "YVR"],
   ],
   [
@@ -366,18 +386,18 @@ const RAW_COUNTRIES = [
     "澳大利亚",
     "Australia",
     [
-      "澳大利亞", "澳洲", "土澳", "墨尔本", "墨爾本", "悉尼", "雪梨", "布里斯班", "布里斯本", "珀斯", "阿德莱德",
+      "澳大利亞", "澳洲", "土澳", "墨尔本", "墨爾本", "悉尼", "雪梨", "布里斯班", "布里斯本", "珀斯", "阿德莱德", "堪培拉",
       ...transit("澳", "深沪滬呼京广廣杭"),
     ],
-    ["Melbourne", "Sydney", "Brisbane", "Perth", "Adelaide"],
+    ["Melbourne", "Sydney", "Brisbane", "Perth", "Adelaide", "Canberra"],
     ["SYD", "MEL"],
   ],
   [
     "RU",
     "俄罗斯",
     "Russia",
-    ["俄羅斯", "俄国", "俄國", "莫斯科", "圣彼得堡", "聖彼得堡", "新西伯利亚", "新西伯利亞", "伯力", "海参崴"],
-    ["Moscow", "Saint Petersburg", "St. Petersburg", "St Petersburg", "Novosibirsk", "Khabarovsk"],
+    ["俄羅斯", "俄国", "俄國", "莫斯科", "圣彼得堡", "聖彼得堡", "新西伯利亚", "新西伯利亞", "伯力", "哈巴罗夫斯克", "海参崴", "符拉迪沃斯托克"],
+    ["Moscow", "Saint Petersburg", "St. Petersburg", "Novosibirsk", "Khabarovsk", "Vladivostok"],
   ],
   [
     "IN",
@@ -762,9 +782,9 @@ const RAW_COUNTRIES = [
   ["RO", "罗马尼亚", "Romania", ["羅馬尼亞"]],
   ["RW", "卢旺达", "Rwanda", ["盧旺達"]],
   ["SM", "圣马力诺", "San Marino", ["聖馬利諾"]],
-  ["KN", "圣基茨和尼维斯", "St Kitts and Nevis", ["聖基茨和尼維斯"], ["Saint Kitts and Nevis", "St. Kitts and Nevis"]],
-  ["LC", "圣卢西亚", "St Lucia", ["聖露西亞"], ["Saint Lucia", "St. Lucia"]],
-  ["VC", "圣文森特和格林纳丁斯", "St Vincent and the Grenadines", ["圣文森特", "聖文森及格瑞那丁", "聖文森"], ["Saint Vincent and the Grenadines", "St. Vincent and the Grenadines"]],
+  ["KN", "圣基茨和尼维斯", "St Kitts and Nevis", ["聖基茨和尼維斯"], ["Saint Kitts and Nevis"]],
+  ["LC", "圣卢西亚", "St Lucia", ["聖露西亞"], ["Saint Lucia"]],
+  ["VC", "圣文森特和格林纳丁斯", "St Vincent and the Grenadines", ["圣文森特", "聖文森及格瑞那丁", "聖文森"], ["Saint Vincent and the Grenadines"]],
   ["SN", "塞内加尔", "Senegal", ["塞內加爾"]],
   ["RS", "塞尔维亚", "Serbia", ["塞爾維亞"]],
   ["SC", "塞舌尔", "Seychelles", ["塞舌爾", "塞席爾"]],
@@ -786,7 +806,7 @@ const RAW_COUNTRIES = [
   ["TT", "特立尼达和多巴哥", "Trinidad and Tobago", ["千里達及托巴哥", "千托"]],
   ["TN", "突尼斯", "Tunisia", ["突尼西亞"]],
   ["TM", "土库曼斯坦", "Turkmenistan", ["土库曼", "土庫曼斯坦", "土庫曼"]],
-  ["VI", "美属维京群岛", "U.S. Virgin Islands", ["美属维尔京群岛", "美属维京", "美屬維京群島", "美屬維京"], ["US Virgin Islands"], ["USVI"]],
+  ["VI", "美属维京群岛", "U.S. Virgin Islands", ["美属维尔京群岛", "美属维京", "美屬維京群島", "美屬維京"], [], ["USVI"]],
   ["UG", "乌干达", "Uganda", ["烏干達"]],
   ["UY", "乌拉圭", "Uruguay", ["烏拉圭"]],
   ["UZ", "乌兹别克斯坦", "Uzbekistan", ["乌兹别克", "烏茲別克斯坦", "烏茲別克"], ["Uzbek"]],
@@ -799,11 +819,23 @@ const RAW_COUNTRIES = [
   ["ZW", "津巴布韦", "Zimbabwe", ["津巴布韋", "辛巴威"]],
 ];
 
-// 常见英文停用词（小写或首字母大写时不当作国家代码，仅全大写时识别）
-const UPPERCASE_ONLY_CODES = new Set([
-  "AM", "AT", "BE", "BY", "DO", "ES", "ET", "IS", "IT", "LA",
-  "MA", "ME", "NE", "NO", "OM", "PA", "PE", "RE", "SE", "SO", "TO",
+// 仅以下无歧义的常用国家代码允许小写/首字母大写识别，其余代码（含所有 IATA 机场码及 in/my/id/sea 等英文词）均要求全大写
+const LOWERCASE_ALLOWED_CODES = new Set([
+  "HK", "TW", "JP", "SG", "US", "USA", "KR", "GB", "UK", "DE", "FR", "NL",
+  "CA", "AU", "RU", "TR", "AE", "UAE", "TH", "VN", "PH", "MO", "CH", "PL",
+  "UA", "NZ", "BR", "MX", "ZA", "IL", "CZ", "DK", "FI", "GR", "HU", "IE",
+  "LU", "RO", "RS", "SK", "SI", "BG", "HR", "EE", "LV", "LT", "CY", "MT",
+  "AR", "CL", "CO", "EC", "UY", "VE", "EG", "NG", "PK", "BD", "LK", "NP",
+  "KH", "KZ", "UZ", "GE", "AZ", "QA", "KW", "BH", "SA", "IR", "IQ", "JO",
+  "KE", "MA", "TN", "DZ", "BIH",
 ]);
+
+// 与常见代理术语冲突的代码不参与 code 输入识别（对应国家仍可通过中文、英文全称或国旗识别，且 out=code 正常输出）
+const PROXY_JARGON_CODES = new Set(["SS", "CF", "TG", "BT", "PT", "LB"]);
+
+// 中文匹配前屏蔽易触发二字子串误判的干扰词（如 上海地区->海地、内蒙古->蒙古、北京日落->京日）
+const ZH_NOISE_REG =
+  /内蒙古|(?:上|沿|南|出|滨|濱|濒|瀕|临|臨|环|環)海|北京|南京|平台|平臺|后台|後臺|电台|電臺/g;
 
 const FLAG_PAIR_REG = /\uD83C[\uDDE6-\uDDFF]\uD83C[\uDDE6-\uDDFF]/g;
 const DATA_UNIT_REG = /\d+(?:\.\d+)?\s*[GMKT]B(?=$|[^A-Za-z])/gi;
@@ -836,11 +868,10 @@ function buildEnPattern(str) {
 }
 
 function buildMatchers() {
-  const countries = [];
   const flagMap = new Map();
   const zhMap = new Map();
   const enMap = new Map();
-  const codeMap = new Map(); // UPPER_CODE -> { country, priority }
+  const codeMap = new Map(); // UPPER_CODE -> country
 
   const zhKeys = [];
   const enPatterns = [];
@@ -852,7 +883,6 @@ function buildMatchers() {
     // 台湾地区输出国旗统一使用 🇨🇳，输入仍保持识别 🇹🇼
     const flag = code === "TW" ? "🇨🇳" : inputFlag;
     const country = { code, flag, zh, en, priority: i };
-    countries.push(country);
 
     flagMap.set(inputFlag, country);
 
@@ -878,10 +908,10 @@ function buildMatchers() {
       }
     }
 
-    // 注册英文缩写/代码
+    // 注册英文缩写/代码（跳过易与代理术语冲突的代码，避免 SS/CF/TG/BT/PT/LB 误判）
     for (const alias of [code, ...codeAliases]) {
       const upper = alias.toUpperCase();
-      if (upper && !codeMap.has(upper)) {
+      if (upper && !PROXY_JARGON_CODES.has(upper) && !codeMap.has(upper)) {
         codeMap.set(upper, country);
       }
     }
@@ -898,9 +928,9 @@ function buildMatchers() {
   );
 
   function matchZh(name) {
-    const m = zhReg.exec(name);
-    if (m) return zhMap.get(m[0]) || null;
-    return EMBY_TEXT_REG.test(name) ? EMBY_COUNTRY : null;
+    const cleaned = name.replace(ZH_NOISE_REG, " ");
+    const m = zhReg.exec(cleaned);
+    return m ? zhMap.get(m[0]) || null : null;
   }
 
   function matchFlag(name) {
@@ -910,20 +940,23 @@ function buildMatchers() {
       const found = flagMap.get(m[0]);
       if (found) return found;
     }
-    return name.includes(EMBY_COUNTRY.flag) ? EMBY_COUNTRY : null;
+    return null;
   }
 
   function matchEn(name) {
     const m = enReg.exec(name);
-    if (m) return enMap.get(normalizeEnKey(m[1])) || null;
-    return EMBY_TEXT_REG.test(name) ? EMBY_COUNTRY : null;
+    return m ? enMap.get(normalizeEnKey(m[1])) || null : null;
   }
 
   function matchCode(name) {
     // 排除流量单位如 100GB / 50GB，防止误匹配英国 GB；同时兼容 U.S. / U.S.A. / U.K.
-    const cleaned = name
-      .replace(DATA_UNIT_REG, " ")
-      .replace(DOTTED_CODE_REG, (_, pre, abbr) => `${pre}${abbr.replace(/\./g, "")}`);
+    let cleaned = name.replace(DATA_UNIT_REG, " ");
+    if (cleaned.includes(".")) {
+      cleaned = cleaned.replace(
+        DOTTED_CODE_REG,
+        (_, pre, abbr) => `${pre}${abbr.replace(/\./g, "")}`
+      );
+    }
     let bestUpper = null;
     let bestLower = null;
 
@@ -940,13 +973,13 @@ function buildMatchers() {
         if (!bestUpper || country.priority < bestUpper.priority) {
           bestUpper = country;
         }
-      } else if (!UPPERCASE_ONLY_CODES.has(upper)) {
+      } else if (LOWERCASE_ALLOWED_CODES.has(upper)) {
         if (!bestLower || country.priority < bestLower.priority) {
           bestLower = country;
         }
       }
     }
-    return bestUpper || bestLower || (EMBY_TEXT_REG.test(name) ? EMBY_COUNTRY : null);
+    return bestUpper || bestLower || null;
   }
 
   return { zh: matchZh, flag: matchFlag, en: matchEn, code: matchCode };
@@ -961,30 +994,48 @@ function getMatchers(noCache) {
 }
 
 function matchCountry(name, modes, matchers) {
-  let fallback = null;
+  let wantEmbyText = false;
+  let wantEmbyFlag = false;
   for (const mode of modes) {
     const fn = matchers[mode];
     if (!fn) continue;
     const found = fn(name);
-    if (!found) continue;
-    if (!found.isSpecial) return found;
-    if (!fallback) fallback = found;
+    if (found) return found;
+    if (mode === "flag") wantEmbyFlag = true;
+    else wantEmbyText = true;
   }
-  return fallback;
+  if (wantEmbyText && EMBY_TEXT_REG.test(name)) return EMBY_COUNTRY;
+  if (wantEmbyFlag && name.includes(EMBY_COUNTRY.flag)) return EMBY_COUNTRY;
+  return null;
 }
 
 function matchCustomLabels(name, keepRules) {
-  if (!keepRules.length) return [];
-  const matched = [];
+  if (!keepRules.length) return { labels: [], order: [] };
+  const labels = [];
+  const order = [];
   const seen = new Set();
-  for (const rule of keepRules) {
+  for (let i = 0; i < keepRules.length; i++) {
+    const rule = keepRules[i];
     if (seen.has(rule.to)) continue;
     if (rule.primaryReg.test(name) || (rule.camelReg && rule.camelReg.test(name))) {
-      matched.push(rule.to);
+      labels.push(rule.to);
+      order.push(i);
       seen.add(rule.to);
     }
   }
-  return matched;
+  return { labels, order };
+}
+
+function compareOrderArrays(a, b) {
+  // 无自定义词分组（空数组）始终排最前，其余按 keep= 顺序字典序排列
+  if (a.length === 0 && b.length === 0) return 0;
+  if (a.length === 0) return -1;
+  if (b.length === 0) return 1;
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
 }
 
 // ==================== Sub-Store 主入口 ====================
@@ -1003,6 +1054,9 @@ function operator(proxies) {
   const clearInvalid = parseBool(getArg(args, "clear"), false);
 
   const matchers = getMatchers(noCache);
+  const embyOutLower = new Set(
+    outFields.map((f) => (EMBY_COUNTRY[f] ? EMBY_COUNTRY[f].toLowerCase() : ""))
+  );
 
   // 按「国家 -> 自定义保留分组」收集已匹配节点（同国家下不同自定义保留各自从 01 起编号）
   const countryGroups = new Map();
@@ -1019,7 +1073,7 @@ function operator(proxies) {
     const country = matchCountry(rawName, inModes, matchers);
     if (!country) {
       if (keepUnmatched) {
-        if (providerTag) {
+        if (providerTag && !rawName.startsWith(providerTag)) {
           proxy.name = rawName ? `${providerTag} ${rawName}` : providerTag;
         }
         unmatchedProxies.push(proxy);
@@ -1028,72 +1082,70 @@ function operator(proxies) {
     }
 
     // 3. 提取自定义保留字段与倍率标识
-    const outValuesLower = new Set(
-      outFields.map((f) => (country[f] ? country[f].toLowerCase() : ""))
-    );
-    const customs = matchCustomLabels(rawName, keepRules).filter(
-      (label) => !country.isSpecial || !outValuesLower.has(label.toLowerCase())
-    );
+    let customs = [];
+    let customOrder = [];
+    if (keepRules.length > 0) {
+      const matched = matchCustomLabels(rawName, keepRules);
+      if (country.isSpecial && matched.labels.length > 0) {
+        for (let i = 0; i < matched.labels.length; i++) {
+          if (!embyOutLower.has(matched.labels[i].toLowerCase())) {
+            customs.push(matched.labels[i]);
+            customOrder.push(matched.order[i]);
+          }
+        }
+      } else {
+        customs = matched.labels;
+        customOrder = matched.order;
+      }
+    }
     const rate = keepRate ? extractRate(rawName) : "";
     const customKey = customs.join("\0");
 
-    let subGroups = countryGroups.get(country.code);
-    if (!subGroups) {
-      subGroups = new Map();
-      countryGroups.set(country.code, subGroups);
+    let countryEntry = countryGroups.get(country.code);
+    if (!countryEntry) {
+      countryEntry = { priority: country.priority, subGroups: new Map() };
+      countryGroups.set(country.code, countryEntry);
     }
-    let group = subGroups.get(customKey);
+    let group = countryEntry.subGroups.get(customKey);
     if (!group) {
-      group = [];
-      subGroups.set(customKey, group);
+      group = { country, customs, customOrder, items: [] };
+      countryEntry.subGroups.set(customKey, group);
     }
-    group.push({ proxy, country, customs, rate });
+    group.items.push({ proxy, rate });
   }
 
-  // 4. 组装最终节点名：[provider] out组合 自定义保留 序号 倍率保留（Emby 节点排在正常国家节点之后）
+  // 4. 按国家数据表顺序（Emby 在最后）及同国家内「普通节点优先，再按 keep= 顺序」输出
   const result = [];
-  function emitSubGroups(subGroups) {
-    for (const group of subGroups.values()) {
-      for (let i = 0; i < group.length; i++) {
-        const { proxy, country, customs, rate } = group[i];
-        const parts = [];
+  const sortedCountries = Array.from(countryGroups.values()).sort(
+    (a, b) => a.priority - b.priority
+  );
 
-        if (providerTag) parts.push(providerTag);
-        const emittedOut = new Set();
-        for (const field of outFields) {
-          const val = country[field];
-          if (val && !emittedOut.has(val)) {
-            parts.push(val);
-            emittedOut.add(val);
-          }
+  for (const { subGroups } of sortedCountries) {
+    const sortedSubGroups = Array.from(subGroups.values()).sort((a, b) =>
+      compareOrderArrays(a.customOrder, b.customOrder)
+    );
+    for (const { country, customs, items } of sortedSubGroups) {
+      const prefixParts = [];
+      if (providerTag) prefixParts.push(providerTag);
+      const emittedOut = new Set();
+      for (const field of outFields) {
+        const val = country[field];
+        if (val && !emittedOut.has(val)) {
+          prefixParts.push(val);
+          emittedOut.add(val);
         }
-        if (customs.length > 0) parts.push(customs.join(" "));
-        parts.push(String(i + 1).padStart(2, "0"));
-        if (rate) parts.push(rate);
+      }
+      if (customs.length > 0) prefixParts.push(customs.join(" "));
+      const prefix = prefixParts.join(" ");
 
-        proxy.name = parts.join(" ");
+      for (let i = 0; i < items.length; i++) {
+        const { proxy, rate } = items[i];
+        const seq = i < 9 ? `0${i + 1}` : `${i + 1}`;
+        proxy.name = rate ? `${prefix} ${seq} ${rate}` : `${prefix} ${seq}`;
         result.push(proxy);
       }
     }
   }
 
-  let embySubGroups = null;
-  for (const [code, subGroups] of countryGroups.entries()) {
-    if (code === EMBY_COUNTRY.code) {
-      embySubGroups = subGroups;
-      continue;
-    }
-    emitSubGroups(subGroups);
-  }
-  if (embySubGroups) {
-    emitSubGroups(embySubGroups);
-  }
-
-  if (unmatchedProxies.length > 0) {
-    for (const proxy of unmatchedProxies) {
-      result.push(proxy);
-    }
-  }
-
-  return result;
+  return unmatchedProxies.length > 0 ? result.concat(unmatchedProxies) : result;
 }
