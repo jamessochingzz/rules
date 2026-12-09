@@ -2,19 +2,19 @@
  * Sub-Store 节点重命名脚本
  *
  * 输出格式：
- *   [provider] flag 国家 序号 自定义保留 倍率保留
- *   示例：[机场A] 🇭🇰 香港 01 IPLC GPT 2x
+ *   [provider] 国家/国旗(由 out= 组合决定) 序号 自定义保留 倍率保留
+ *   示例（out=flag+zh）：[机场A] 🇭🇰 香港 01 IPLC GPT 2x
  *
  * 用法：
  *   在 Sub-Store「脚本操作」中添加本脚本链接，并通过 # 拼接参数，多参数用 & 连接：
- *   https://example.com/rename.js#provider=机场A&flag&keeprate&clear&keep=IPLC+GPT&noCache
+ *   https://example.com/rename.js#provider=机场A&out=flag+zh&keeprate&clear&keep=IPLC+GPT&noCache
  *
  * 支持参数：
- *   in=            指定输入格式识别方式：zh(中文) | en(英文全称) | code(英文缩写) | flag(国旗)
- *                  省略时自动按 zh -> flag -> en -> code 优先级识别（也支持 + 组合如 in=zh+en）
+ *   in=            指定输入格式识别方式：zh(中文) | en(英文全称) | flag(国旗) | code(英文缩写)
+ *                  支持用 + 组合指定优先级（如 in=zh+en）；省略时默认按 zh -> en -> flag -> code 识别
  *   out=           指定输出格式：zh(中文，默认) | en(英文全称) | code(英文缩写) | flag(国旗)
+ *                  支持用 + 自由组合与排序（如 out=flag+zh、out=flag+en、out=flag+code、out=flag+zh+code）
  *   keepunmatched  保留未匹配到国家/地区的节点（默认不保留）
- *   flag           给节点添加国旗（out=flag 时自动去重不重复显示）
  *   provider=      添加机场名称前缀，自动使用 [] 框起来，如 provider=机场A -> [机场A]
  *   keep=          保留节点名中的自定义关键词，多个关键词用 + 连接（如 keep=IPLC+GPT+家宽）
  *                  也支持 "原词>新词" 替换写法（如 keep=GPT>AI+家宽）
@@ -76,22 +76,26 @@ function parseBool(value, defaultValue = false) {
   return Boolean(value);
 }
 
-function parseOutType(value) {
-  if (typeof value !== "string") return "zh";
-  const v = value.trim().toLowerCase();
-  return v === "zh" || v === "en" || v === "code" || v === "flag" ? v : "zh";
+const VALID_FORMATS = new Set(["zh", "en", "code", "flag"]);
+
+function parseFormatList(value, defaultList) {
+  if (typeof value !== "string" || !value.trim()) return defaultList;
+  const list = [];
+  for (const part of safeDecode(value).split(/[+,]/)) {
+    const item = part.trim().toLowerCase();
+    if (VALID_FORMATS.has(item) && !list.includes(item)) {
+      list.push(item);
+    }
+  }
+  return list.length > 0 ? list : defaultList;
 }
 
 function parseInModes(value) {
-  const defaultOrder = ["zh", "flag", "en", "code"];
-  if (typeof value !== "string" || !value.trim()) return defaultOrder;
-  const valid = new Set(["zh", "en", "code", "flag"]);
-  const modes = [];
-  for (const part of safeDecode(value).split(/[+,]/)) {
-    const m = part.trim().toLowerCase();
-    if (valid.has(m) && !modes.includes(m)) modes.push(m);
-  }
-  return modes.length > 0 ? modes : defaultOrder;
+  return parseFormatList(value, ["zh", "en", "flag", "code"]);
+}
+
+function parseOutFields(value) {
+  return parseFormatList(value, ["zh"]);
 }
 
 function parseProvider(value) {
@@ -974,9 +978,8 @@ function operator(proxies) {
 
   const args = typeof $arguments !== "undefined" && $arguments ? $arguments : {};
   const inModes = parseInModes(getArg(args, "in"));
-  const outType = parseOutType(getArg(args, "out"));
+  const outFields = parseOutFields(getArg(args, "out"));
   const keepUnmatched = parseBool(getArg(args, "keepunmatched"), false);
-  const addFlag = parseBool(getArg(args, "flag"), false);
   const providerTag = parseProvider(getArg(args, "provider"));
   const keepRules = parseKeepRules(getArg(args, "keep"));
   const noCache = parseBool(getArg(args, "noCache"), false);
@@ -1020,7 +1023,7 @@ function operator(proxies) {
     group.push({ proxy, country, customs, rate });
   }
 
-  // 4. 按 [provider] flag 国家 序号 自定义保留 倍率保留 组装最终节点名
+  // 4. 按 [provider] out组合 序号 自定义保留 倍率保留 组装最终节点名
   const result = [];
   for (const group of countryGroups.values()) {
     for (let i = 0; i < group.length; i++) {
@@ -1028,8 +1031,9 @@ function operator(proxies) {
       const parts = [];
 
       if (providerTag) parts.push(providerTag);
-      if (addFlag && outType !== "flag") parts.push(country.flag);
-      parts.push(country[outType]);
+      for (const field of outFields) {
+        if (country[field]) parts.push(country[field]);
+      }
       parts.push(String(i + 1).padStart(2, "0"));
       if (customs.length > 0) parts.push(customs.join(" "));
       if (rate) parts.push(rate);
