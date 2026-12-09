@@ -1,304 +1,1049 @@
 /**
- * 更新日期：2024-04-05 15:30:15
- * 用法：Sub-Store 脚本操作添加
- * rename.js 以下是此脚本支持的参数，必须以 # 为开头多个参数使用"&"连接，参考上述地址为例使用参数。 禁用缓存url#noCache
+ * Sub-Store 节点重命名脚本
  *
- *** 主要参数
- * [in=] 自动判断机场节点名类型 优先级 zh(中文) -> flag(国旗) -> quan(英文全称) -> en(英文简写)
- * 如果不准的情况, 可以加参数指定:
+ * 输出格式：
+ *   [provider] flag 国家 序号 自定义保留 倍率保留
+ *   示例：[机场A] 🇭🇰 香港 01 IPLC GPT 2x
  *
- * [nm]    保留没有匹配到的节点
- * [in=zh] 或in=cn识别中文
- * [in=en] 或in=us 识别英文缩写
- * [in=flag] 或in=gq 识别国旗 如果加参数 in=flag 则识别国旗 脚本操作前面不要添加国旗操作 否则移除国旗后面脚本识别不到
- * [in=quan] 识别英文全称
-
+ * 用法：
+ *   在 Sub-Store「脚本操作」中添加本脚本链接，并通过 # 拼接参数，多参数用 & 连接：
+ *   https://example.com/rename.js#provider=机场A&flag&keeprate&clear&keep=IPLC+GPT&noCache
  *
- * [out=]   输出节点名可选参数: (cn或zh ，us或en ，gq或flag ，quan) 对应：(中文，英文缩写 ，国旗 ，英文全称) 默认中文 例如 [out=en] 或 out=us 输出英文缩写
- *** 分隔符参数
- *
- * [fgf=]   节点名前缀或国旗分隔符，默认为空格；
- * [sn=]    设置国家与序号之间的分隔符，默认为空格；
- * 序号参数
- * [one]    清理只有一个节点的地区的01
- * [flag]   给节点前面加国旗
- *
- *** 前缀参数
- * [name=]  节点添加机场名称前缀；
- * [nf]     把 name= 的前缀值放在最前面
- *** 保留参数
- * [blkey=iplc+gpt+NF+IPLC] 用+号添加多个关键词 保留节点名的自定义字段 需要区分大小写!
- * 如果需要修改 保留的关键词 替换成别的 可以用 > 分割 例如 [#blkey=GPT>新名字+其他关键词] 这将把【GPT】替换成【新名字】
- * 例如      https://raw.githubusercontent.com/Keywos/rule/main/rename.js#flag&blkey=GPT>新名字+NF
- * [blgd]   保留: 家宽 IPLC ˣ² 等
- * [bl]     正则匹配保留 [0.1x, x0.2, 6x ,3倍]等标识
- * [nx]     保留1倍率与不显示倍率的
- * [blnx]   只保留高倍率
- * [clear]  清理乱名
- * [blpx]   如果用了上面的bl参数,对保留标识后的名称分组排序,如果没用上面的bl参数单独使用blpx则不起任何作用
- * [blockquic] blockquic=on 阻止; blockquic=off 不阻止
+ * 支持参数：
+ *   in=            指定输入格式识别方式：zh(中文) | en(英文全称) | code(英文缩写) | flag(国旗)
+ *                  省略时自动按 zh -> flag -> en -> code 优先级识别（也支持 + 组合如 in=zh+en）
+ *   out=           指定输出格式：zh(中文，默认) | en(英文全称) | code(英文缩写) | flag(国旗)
+ *   keepunmatched  保留未匹配到国家/地区的节点（默认不保留）
+ *   flag           给节点添加国旗（out=flag 时自动去重不重复显示）
+ *   provider=      添加机场名称前缀，自动使用 [] 框起来，如 provider=机场A -> [机场A]
+ *   keep=          保留节点名中的自定义关键词，多个关键词用 + 连接（如 keep=IPLC+GPT+家宽）
+ *                  也支持 "原词>新词" 替换写法（如 keep=GPT>AI+家宽）
+ *   noCache        禁用缓存（Sub-Store 远程脚本缓存可通过 URL 附带 &noCache 或 #noCache 禁用；
+ *                  脚本内部同时跳过正则编译缓存，保证每次执行状态完全独立）
+ *   keeprate       保留非 1 倍率标识，统一输出为 0.1x / 0.2x / 1.5x / 2x 等格式
+ *   clear          清理乱名、空名及套餐/到期/流量/官网/群等无效信息节点
  */
 
-// const inArg = {'blkey':'iplc+GPT>GPTnewName+NF+IPLC', 'flag':true };
-const inArg = $arguments; // console.log(inArg)
-const nx = inArg.nx || false,
-  bl = inArg.bl || false,
-  nf = inArg.nf || false,
-  key = inArg.key || false,
-  blgd = inArg.blgd || false,
-  blpx = inArg.blpx || false,
-  blnx = inArg.blnx || false,
-  numone = inArg.one || false,
-  debug = inArg.debug || false,
-  clear = inArg.clear || false,
-  addflag = inArg.flag || false,
-  nm = inArg.nm || false;
+"use strict";
 
-const FGF = inArg.fgf == undefined ? " " : decodeURI(inArg.fgf),
-  XHFGF = inArg.sn == undefined ? " " : decodeURI(inArg.sn),
-  FNAME = inArg.name == undefined ? "" : decodeURI(inArg.name),
-  BLKEY = inArg.blkey == undefined ? "" : decodeURI(inArg.blkey),
-  blockquic = inArg.blockquic == undefined ? "" : decodeURI(inArg.blockquic),
-  nameMap = {
-    cn: "cn",
-    zh: "cn",
-    us: "us",
-    en: "us",
-    quan: "quan",
-    gq: "gq",
-    flag: "gq",
-  },
-  inname = nameMap[inArg.in] || "",
-  outputName = nameMap[inArg.out] || "";
-// prettier-ignore
-const FG = ['🇭🇰','🇲🇴','🇹🇼','🇯🇵','🇰🇷','🇸🇬','🇺🇸','🇬🇧','🇫🇷','🇩🇪','🇦🇺','🇦🇪','🇦🇫','🇦🇱','🇩🇿','🇦🇴','🇦🇷','🇦🇲','🇦🇹','🇦🇿','🇧🇭','🇧🇩','🇧🇾','🇧🇪','🇧🇿','🇧🇯','🇧🇹','🇧🇴','🇧🇦','🇧🇼','🇧🇷','🇻🇬','🇧🇳','🇧🇬','🇧🇫','🇧🇮','🇰🇭','🇨🇲','🇨🇦','🇨🇻','🇰🇾','🇨🇫','🇹🇩','🇨🇱','🇨🇴','🇰🇲','🇨🇬','🇨🇩','🇨🇷','🇭🇷','🇨🇾','🇨🇿','🇩🇰','🇩🇯','🇩🇴','🇪🇨','🇪🇬','🇸🇻','🇬🇶','🇪🇷','🇪🇪','🇪🇹','🇫🇯','🇫🇮','🇬🇦','🇬🇲','🇬🇪','🇬🇭','🇬🇷','🇬🇱','🇬🇹','🇬🇳','🇬🇾','🇭🇹','🇭🇳','🇭🇺','🇮🇸','🇮🇳','🇮🇩','🇮🇷','🇮🇶','🇮🇪','🇮🇲','🇮🇱','🇮🇹','🇨🇮','🇯🇲','🇯🇴','🇰🇿','🇰🇪','🇰🇼','🇰🇬','🇱🇦','🇱🇻','🇱🇧','🇱🇸','🇱🇷','🇱🇾','🇱🇹','🇱🇺','🇲🇰','🇲🇬','🇲🇼','🇲🇾','🇲🇻','🇲🇱','🇲🇹','🇲🇷','🇲🇺','🇲🇽','🇲🇩','🇲🇨','🇲🇳','🇲🇪','🇲🇦','🇲🇿','🇲🇲','🇳🇦','🇳🇵','🇳🇱','🇳🇿','🇳🇮','🇳🇪','🇳🇬','🇰🇵','🇳🇴','🇴🇲','🇵🇰','🇵🇦','🇵🇾','🇵🇪','🇵🇭','🇵🇹','🇵🇷','🇶🇦','🇷🇴','🇷🇺','🇷🇼','🇸🇲','🇸🇦','🇸🇳','🇷🇸','🇸🇱','🇸🇰','🇸🇮','🇸🇴','🇿🇦','🇪🇸','🇱🇰','🇸🇩','🇸🇷','🇸🇿','🇸🇪','🇨🇭','🇸🇾','🇹🇯','🇹🇿','🇹🇭','🇹🇬','🇹🇴','🇹🇹','🇹🇳','🇹🇷','🇹🇲','🇻🇮','🇺🇬','🇺🇦','🇺🇾','🇺🇿','🇻🇪','🇻🇳','🇾🇪','🇿🇲','🇿🇼','🇦🇩','🇷🇪','🇵🇱','🇬🇺','🇻🇦','🇱🇮','🇨🇼','🇸🇨','🇦🇶','🇬🇮','🇨🇺','🇫🇴','🇦🇽','🇧🇲','🇹🇱']
-// prettier-ignore
-const EN = ['HK','MO','TW','JP','KR','SG','US','GB','FR','DE','AU','AE','AF','AL','DZ','AO','AR','AM','AT','AZ','BH','BD','BY','BE','BZ','BJ','BT','BO','BA','BW','BR','VG','BN','BG','BF','BI','KH','CM','CA','CV','KY','CF','TD','CL','CO','KM','CG','CD','CR','HR','CY','CZ','DK','DJ','DO','EC','EG','SV','GQ','ER','EE','ET','FJ','FI','GA','GM','GE','GH','GR','GL','GT','GN','GY','HT','HN','HU','IS','IN','ID','IR','IQ','IE','IM','IL','IT','CI','JM','JO','KZ','KE','KW','KG','LA','LV','LB','LS','LR','LY','LT','LU','MK','MG','MW','MY','MV','ML','MT','MR','MU','MX','MD','MC','MN','ME','MA','MZ','MM','NA','NP','NL','NZ','NI','NE','NG','KP','NO','OM','PK','PA','PY','PE','PH','PT','PR','QA','RO','RU','RW','SM','SA','SN','RS','SL','SK','SI','SO','ZA','ES','LK','SD','SR','SZ','SE','CH','SY','TJ','TZ','TH','TG','TO','TT','TN','TR','TM','VI','UG','UA','UY','UZ','VE','VN','YE','ZM','ZW','AD','RE','PL','GU','VA','LI','CW','SC','AQ','GI','CU','FO','AX','BM','TL'];
-// prettier-ignore
-const ZH = ['香港','澳门','台湾','日本','韩国','新加坡','美国','英国','法国','德国','澳大利亚','阿联酋','阿富汗','阿尔巴尼亚','阿尔及利亚','安哥拉','阿根廷','亚美尼亚','奥地利','阿塞拜疆','巴林','孟加拉国','白俄罗斯','比利时','伯利兹','贝宁','不丹','玻利维亚','波斯尼亚和黑塞哥维那','博茨瓦纳','巴西','英属维京群岛','文莱','保加利亚','布基纳法索','布隆迪','柬埔寨','喀麦隆','加拿大','佛得角','开曼群岛','中非共和国','乍得','智利','哥伦比亚','科摩罗','刚果(布)','刚果(金)','哥斯达黎加','克罗地亚','塞浦路斯','捷克','丹麦','吉布提','多米尼加共和国','厄瓜多尔','埃及','萨尔瓦多','赤道几内亚','厄立特里亚','爱沙尼亚','埃塞俄比亚','斐济','芬兰','加蓬','冈比亚','格鲁吉亚','加纳','希腊','格陵兰','危地马拉','几内亚','圭亚那','海地','洪都拉斯','匈牙利','冰岛','印度','印尼','伊朗','伊拉克','爱尔兰','马恩岛','以色列','意大利','科特迪瓦','牙买加','约旦','哈萨克斯坦','肯尼亚','科威特','吉尔吉斯斯坦','老挝','拉脱维亚','黎巴嫩','莱索托','利比里亚','利比亚','立陶宛','卢森堡','马其顿','马达加斯加','马拉维','马来','马尔代夫','马里','马耳他','毛利塔尼亚','毛里求斯','墨西哥','摩尔多瓦','摩纳哥','蒙古','黑山共和国','摩洛哥','莫桑比克','缅甸','纳米比亚','尼泊尔','荷兰','新西兰','尼加拉瓜','尼日尔','尼日利亚','朝鲜','挪威','阿曼','巴基斯坦','巴拿马','巴拉圭','秘鲁','菲律宾','葡萄牙','波多黎各','卡塔尔','罗马尼亚','俄罗斯','卢旺达','圣马力诺','沙特阿拉伯','塞内加尔','塞尔维亚','塞拉利昂','斯洛伐克','斯洛文尼亚','索马里','南非','西班牙','斯里兰卡','苏丹','苏里南','斯威士兰','瑞典','瑞士','叙利亚','塔吉克斯坦','坦桑尼亚','泰国','多哥','汤加','特立尼达和多巴哥','突尼斯','土耳其','土库曼斯坦','美属维尔京群岛','乌干达','乌克兰','乌拉圭','乌兹别克斯坦','委内瑞拉','越南','也门','赞比亚','津巴布韦','安道尔','留尼汪','波兰','关岛','梵蒂冈','列支敦士登','库拉索','塞舌尔','南极','直布罗陀','古巴','法罗群岛','奥兰群岛','百慕达','东帝汶'];
-// prettier-ignore
-const QC = ['Hong Kong','Macao','Taiwan','Japan','Korea','Singapore','United States','United Kingdom','France','Germany','Australia','Dubai','Afghanistan','Albania','Algeria','Angola','Argentina','Armenia','Austria','Azerbaijan','Bahrain','Bangladesh','Belarus','Belgium','Belize','Benin','Bhutan','Bolivia','Bosnia and Herzegovina','Botswana','Brazil','British Virgin Islands','Brunei','Bulgaria','Burkina-faso','Burundi','Cambodia','Cameroon','Canada','CapeVerde','CaymanIslands','Central African Republic','Chad','Chile','Colombia','Comoros','Congo-Brazzaville','Congo-Kinshasa','CostaRica','Croatia','Cyprus','Czech Republic','Denmark','Djibouti','Dominican Republic','Ecuador','Egypt','EISalvador','Equatorial Guinea','Eritrea','Estonia','Ethiopia','Fiji','Finland','Gabon','Gambia','Georgia','Ghana','Greece','Greenland','Guatemala','Guinea','Guyana','Haiti','Honduras','Hungary','Iceland','India','Indonesia','Iran','Iraq','Ireland','Isle of Man','Israel','Italy','Ivory Coast','Jamaica','Jordan','Kazakstan','Kenya','Kuwait','Kyrgyzstan','Laos','Latvia','Lebanon','Lesotho','Liberia','Libya','Lithuania','Luxembourg','Macedonia','Madagascar','Malawi','Malaysia','Maldives','Mali','Malta','Mauritania','Mauritius','Mexico','Moldova','Monaco','Mongolia','Montenegro','Morocco','Mozambique','Myanmar(Burma)','Namibia','Nepal','Netherlands','New Zealand','Nicaragua','Niger','Nigeria','NorthKorea','Norway','Oman','Pakistan','Panama','Paraguay','Peru','Philippines','Portugal','PuertoRico','Qatar','Romania','Russia','Rwanda','SanMarino','SaudiArabia','Senegal','Serbia','SierraLeone','Slovakia','Slovenia','Somalia','SouthAfrica','Spain','SriLanka','Sudan','Suriname','Swaziland','Sweden','Switzerland','Syria','Tajikstan','Tanzania','Thailand','Togo','Tonga','TrinidadandTobago','Tunisia','Turkey','Turkmenistan','U.S.Virgin Islands','Uganda','Ukraine','Uruguay','Uzbekistan','Venezuela','Vietnam','Yemen','Zambia','Zimbabwe','Andorra','Reunion','Poland','Guam','Vatican','Liechtensteins','Curacao','Seychelles','Antarctica','Gibraltar','Cuba','Faroe Islands','Ahvenanmaa','Bermuda','Timor-Leste'];
-const specialRegex = [
-  /(\d\.)?\d+×/,
-  /IPLC|IEPL|Kern|Edge|Pro|Std|Exp|Biz|Fam|Game|Buy|Zx|LB|Game/,
-];
-const nameclear =
-  /(套餐|到期|有效|剩余|版本|已用|过期|失联|测试|官方|网址|备用|群|TEST|客服|网站|获取|订阅|流量|机场|下次|官址|联系|邮箱|工单|学术|USE|USED|TOTAL|EXPIRE|EMAIL)/i;
-// prettier-ignore
-const regexArray=[/ˣ²/, /ˣ³/, /ˣ⁴/, /ˣ⁵/, /ˣ⁶/, /ˣ⁷/, /ˣ⁸/, /ˣ⁹/, /ˣ¹⁰/, /ˣ²⁰/, /ˣ³⁰/, /ˣ⁴⁰/, /ˣ⁵⁰/, /IPLC/i, /IEPL/i, /核心/, /边缘/, /高级/, /标准/, /实验/, /商宽/, /家宽/, /游戏|game/i, /购物/, /专线/, /LB/, /cloudflare/i, /\budp\b/i, /\bgpt\b/i,/udpn\b/];
-// prettier-ignore
-const valueArray= [ "2×","3×","4×","5×","6×","7×","8×","9×","10×","20×","30×","40×","50×","IPLC","IEPL","Kern","Edge","Pro","Std","Exp","Biz","Fam","Game","Buy","Zx","LB","CF","UDP","GPT","UDPN"];
-const nameblnx = /(高倍|(?!1)2+(x|倍)|ˣ²|ˣ³|ˣ⁴|ˣ⁵|ˣ¹⁰)/i;
-const namenx = /(高倍|(?!1)(0\.|\d)+(x|倍)|ˣ²|ˣ³|ˣ⁴|ˣ⁵|ˣ¹⁰)/i;
-const keya =
-  /港|Hong|HK|新加坡|SG|Singapore|日本|Japan|JP|美国|United States|US|韩|土耳其|TR|Turkey|Korea|KR|🇸🇬|🇭🇰|🇯🇵|🇺🇸|🇰🇷|🇹🇷/i;
-const keyb =
-  /(((1|2|3|4)\d)|(香港|Hong|HK) 0[5-9]|((新加坡|SG|Singapore|日本|Japan|JP|美国|United States|US|韩|土耳其|TR|Turkey|Korea|KR) 0[3-9]))/i;
-const rurekey = {
-  GB: /UK/g,
-  "B-G-P": /BGP/g,
-  "Russia Moscow": /Moscow/g,
-  "Korea Chuncheon": /Chuncheon|Seoul/g,
-  "Hong Kong": /Hongkong|HONG KONG/gi,
-  "United Kingdom London": /London|Great Britain/g,
-  "Dubai United Arab Emirates": /United Arab Emirates/g,
-  "Taiwan TW 台湾 🇹🇼": /(台|Tai\s?wan|TW).*?🇨🇳|🇨🇳.*?(台|Tai\s?wan|TW)/g,
-  "United States": /USA|Los Angeles|San Jose|Silicon Valley|Michigan/g,
-  澳大利亚: /澳洲|墨尔本|悉尼|土澳|(深|沪|呼|京|广|杭)澳/g,
-  德国: /(深|沪|呼|京|广|杭)德(?!.*(I|线))|法兰克福|滬德/g,
-  香港: /(深|沪|呼|京|广|杭)港(?!.*(I|线))/g,
-  日本: /(深|沪|呼|京|广|杭|中|辽)日(?!.*(I|线))|东京|大坂/g,
-  新加坡: /狮城|(深|沪|呼|京|广|杭)新/g,
-  美国: /(深|沪|呼|京|广|杭)美|波特兰|芝加哥|哥伦布|纽约|硅谷|俄勒冈|西雅图|芝加哥/g,
-  波斯尼亚和黑塞哥维那: /波黑共和国/g,
-  印尼: /印度尼西亚|雅加达/g,
-  印度: /孟买/g,
-  阿联酋: /迪拜|阿拉伯联合酋长国/g,
-  孟加拉国: /孟加拉/g,
-  捷克: /捷克共和国/g,
-  台湾: /新台|新北|台(?!.*线)/g,
-  Taiwan: /Taipei/g,
-  韩国: /春川|韩|首尔/g,
-  Japan: /Tokyo|Osaka/g,
-  英国: /伦敦/g,
-  India: /Mumbai/g,
-  Germany: /Frankfurt/g,
-  Switzerland: /Zurich/g,
-  俄罗斯: /莫斯科/g,
-  土耳其: /伊斯坦布尔/g,
-  泰国: /泰國|曼谷/g,
-  法国: /巴黎/g,
-  G: /\d\s?GB/gi,
-  Esnc: /esnc/gi,
+// ==================== 工具函数 ====================
+
+function codeToFlag(code) {
+  return String.fromCodePoint(
+    0x1f1e6 + code.charCodeAt(0) - 65,
+    0x1f1e6 + code.charCodeAt(1) - 65
+  );
+}
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function safeDecode(str) {
+  if (typeof str !== "string") return "";
+  try {
+    return decodeURIComponent(str);
+  } catch (_) {
+    try {
+      return decodeURI(str);
+    } catch (__) {
+      return str;
+    }
+  }
+}
+
+function getArg(args, name) {
+  if (!args || typeof args !== "object") return undefined;
+  if (Object.prototype.hasOwnProperty.call(args, name)) return args[name];
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(args)) {
+    if (key.toLowerCase() === lower) return args[key];
+  }
+  return undefined;
+}
+
+function parseBool(value, defaultValue = false) {
+  if (value === undefined || value === null) return defaultValue;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value !== 0;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return defaultValue;
+    if (/^(true|1|on|yes)$/i.test(trimmed)) return true;
+    if (/^(false|0|off|no)$/i.test(trimmed)) return false;
+    return defaultValue;
+  }
+  return Boolean(value);
+}
+
+function parseOutType(value) {
+  if (typeof value !== "string") return "zh";
+  const v = value.trim().toLowerCase();
+  return v === "zh" || v === "en" || v === "code" || v === "flag" ? v : "zh";
+}
+
+function parseInModes(value) {
+  const defaultOrder = ["zh", "flag", "en", "code"];
+  if (typeof value !== "string" || !value.trim()) return defaultOrder;
+  const valid = new Set(["zh", "en", "code", "flag"]);
+  const modes = [];
+  for (const part of safeDecode(value).split(/[+,]/)) {
+    const m = part.trim().toLowerCase();
+    if (valid.has(m) && !modes.includes(m)) modes.push(m);
+  }
+  return modes.length > 0 ? modes : defaultOrder;
+}
+
+function parseProvider(value) {
+  if (value === undefined || value === null || typeof value === "boolean") return "";
+  const raw = safeDecode(String(value)).trim();
+  if (!raw) return "";
+  // 避免用户已自带外层 [] 时产生 [[name]]
+  if (/^\[[^[\]]+\]$/.test(raw)) return raw;
+  return `[${raw}]`;
+}
+
+function parseKeepRules(value) {
+  if (value === undefined || value === null || typeof value === "boolean") return [];
+  const raw = String(value);
+  if (!raw.trim()) return [];
+  // 优先按原始 '+' 拆分（允许关键词本身以 %2B 传入，如 Disney%2B）
+  const segments = raw.includes("+") ? raw.split("+") : safeDecode(raw).split("+");
+  const rules = [];
+  for (const seg of segments) {
+    const item = safeDecode(seg).trim();
+    if (!item) continue;
+    let from = item;
+    let to = item;
+    const arrowIdx = item.indexOf(">");
+    if (arrowIdx !== -1) {
+      from = item.slice(0, arrowIdx).trim();
+      to = item.slice(arrowIdx + 1).trim() || from;
+    }
+    if (!from) continue;
+
+    const escaped = escapeRegExp(from);
+    const startsWithAscii = /^[A-Za-z]/.test(from);
+    const endsWithAscii = /[A-Za-z]$/.test(from);
+    const pattern =
+      (startsWithAscii ? "(?:^|[^A-Za-z])" : "") +
+      escaped +
+      (endsWithAscii ? "(?=$|[^A-Za-z])" : "");
+    const primaryReg = new RegExp(pattern, "i");
+
+    // 针对全大写英文缩写（如 GPT / AI），额外允许匹配驼峰写法（ChatGPT / OpenAI），同时避免误伤 Taiwan 等小写片段
+    const camelReg =
+      /^[A-Z]{2,}$/.test(from)
+        ? new RegExp(`(?:^|[^A-Z])${escaped}(?=$|[^A-Za-z])`)
+        : null;
+
+    rules.push({ from, to, primaryReg, camelReg });
+  }
+  return rules;
+}
+
+function transit(suffix, prefixes = "深沪滬呼京广廣杭中粤粵") {
+  return prefixes.split("").map((p) => p + suffix);
+}
+
+// ==================== 清理规则 ====================
+
+const INVALID_ZH_REG =
+  /套餐|到期|过期|已用|剩余|有效|版本|失联|官网|官方|网址|网站|官址|备用|电报群|交流群|通知群|客服|获取|订阅|流量|机场|下次|联系|邮箱|工单|学术|拉取|重置|公告|通知|更新|频道|导航|发布页|永久域名|邀请|返利|教程|客户端|测试|群(?!岛|島)/;
+
+const INVALID_EN_REG =
+  /(?:^|[^A-Za-z])(?:expire|expired|used|total|traffic|remaining|left|valid|official|website|backup|group|support|subscription|next|contact|email|ticket|notice|reset|renew|plan|quota|domain|channel|telegram|test)(?=$|[^A-Za-z])/i;
+
+const INVALID_MISC_REG = /https?:\/\/|www\.|⏳|📅/i;
+
+function isInvalidNodeName(name) {
+  if (typeof name !== "string") return true;
+  const trimmed = name.trim();
+  if (!trimmed) return true;
+  // 纯符号/空白的乱名节点（不含任何汉字、字母、数字或国旗）
+  if (!/[\u4e00-\u9fa5A-Za-z0-9\uD83C]/.test(trimmed)) return true;
+  return (
+    INVALID_ZH_REG.test(trimmed) ||
+    INVALID_EN_REG.test(trimmed) ||
+    INVALID_MISC_REG.test(trimmed)
+  );
+}
+
+// ==================== 倍率提取 ====================
+
+const SUPERSCRIPT_DIGIT_MAP = {
+  "⁰": "0",
+  "¹": "1",
+  "²": "2",
+  "³": "3",
+  "⁴": "4",
+  "⁵": "5",
+  "⁶": "6",
+  "⁷": "7",
+  "⁸": "8",
+  "⁹": "9",
+  "·": ".",
+  "‧": ".",
+  ".": ".",
 };
 
-let GetK = false, AMK = []
-function ObjKA(i) {
-  GetK = true
-  AMK = Object.entries(i)
+const RATE_SUPER_PREFIX_REG = /ˣ([⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[·‧.][⁰¹²³⁴⁵⁶⁷⁸⁹]+)?)/;
+const RATE_SUPER_SUFFIX_REG = /([⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[·‧.][⁰¹²³⁴⁵⁶⁷⁸⁹]+)?)ˣ/;
+const RATE_CN_PREFIX_REG = /倍率\s*[:：]?\s*(\d+(?:\.\d+)?)/;
+const RATE_SUFFIX_REG = /(?:^|[^A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(?:倍率|倍|×|[xX](?=$|[^A-Za-z0-9]))/;
+const RATE_TIMES_PREFIX_REG = /×\s*(\d+(?:\.\d+)?)/;
+// x/X 前缀要求非字母开头且不把 x01/x02 这类前导零序号误判为倍率
+const RATE_X_PREFIX_REG = /(?:^|[^A-Za-z0-9.])[xX]\s*((?:0\.\d+|[1-9]\d*(?:\.\d+)?))(?=$|[^A-Za-z0-9])/;
+
+function decodeSuperscriptNum(str) {
+  let out = "";
+  for (const ch of str) {
+    out += SUPERSCRIPT_DIGIT_MAP[ch] || "";
+  }
+  return out;
 }
 
-function operator(pro) {
-  const Allmap = {};
-  const outList = getList(outputName);
-  let inputList,
-    retainKey = "";
-  if (inname !== "") {
-    inputList = [getList(inname)];
-  } else {
-    inputList = [ZH, FG, QC, EN];
-  }
-
-  inputList.forEach((arr) => {
-    arr.forEach((value, valueIndex) => {
-      Allmap[value] = outList[valueIndex];
-    });
-  });
-
-  if (clear || nx || blnx || key) {
-    pro = pro.filter((res) => {
-      const resname = res.name;
-      const shouldKeep =
-        !(clear && nameclear.test(resname)) &&
-        !(nx && namenx.test(resname)) &&
-        !(blnx && !nameblnx.test(resname)) &&
-        !(key && !(keya.test(resname) && /2|4|6|7/i.test(resname)));
-      return shouldKeep;
-    });
-  }
-
-  const BLKEYS = BLKEY ? BLKEY.split("+") : "";
-
-  pro.forEach((e) => {
-    let bktf = false, ens = e.name
-    // 预处理 防止预判或遗漏
-    Object.keys(rurekey).forEach((ikey) => {
-      if (rurekey[ikey].test(e.name)) {
-        e.name = e.name.replace(rurekey[ikey], ikey);
-      if (BLKEY) {
-        bktf = true
-        let BLKEY_REPLACE = "",
-        re = false;
-      BLKEYS.forEach((i) => {
-        if (i.includes(">") && ens.includes(i.split(">")[0])) {
-          if (rurekey[ikey].test(i.split(">")[0])) {
-              e.name += " " + i.split(">")[0]
-            }
-          if (i.split(">")[1]) {
-            BLKEY_REPLACE = i.split(">")[1];
-            re = true;
-          }
-        } else {
-          if (ens.includes(i)) {
-             e.name += " " + i
-            }
-        }
-        retainKey = re
-        ? BLKEY_REPLACE
-        : BLKEYS.filter((items) => e.name.includes(items));
-      });}
-      }
-    });
-    if (blockquic == "on") {
-      e["block-quic"] = "on";
-    } else if (blockquic == "off") {
-      e["block-quic"] = "off";
-    } else {
-      delete e["block-quic"];
-    }
-
-    // 自定义
-    if (!bktf && BLKEY) {
-      let BLKEY_REPLACE = "",
-        re = false;
-      BLKEYS.forEach((i) => {
-        if (i.includes(">") && e.name.includes(i.split(">")[0])) {
-          if (i.split(">")[1]) {
-            BLKEY_REPLACE = i.split(">")[1];
-            re = true;
-          }
-        }
-      });
-      retainKey = re
-        ? BLKEY_REPLACE
-        : BLKEYS.filter((items) => e.name.includes(items));
-    }
-
-    let ikey = "",
-      ikeys = "";
-    // 保留固定格式 倍率
-    if (blgd) {
-      regexArray.forEach((regex, index) => {
-        if (regex.test(e.name)) {
-          ikeys = valueArray[index];
-        }
-      });
-    }
-
-    // 正则 匹配倍率
-    if (bl) {
-      const match = e.name.match(
-        /((倍率|X|x|×)\D?((\d{1,3}\.)?\d+)\D?)|((\d{1,3}\.)?\d+)(倍|X|x|×)/
-      );
-      if (match) {
-        const rev = match[0].match(/(\d[\d.]*)/)[0];
-        if (rev !== "1") {
-          const newValue = rev + "×";
-          ikey = newValue;
-        }
-      }
-    }
-
-    !GetK && ObjKA(Allmap)
-    // 匹配 Allkey 地区
-    const findKey = AMK.find(([key]) =>
-      e.name.includes(key)
-    )
-    
-    let firstName = "",
-      nNames = "";
-
-    if (nf) {
-      firstName = FNAME;
-    } else {
-      nNames = FNAME;
-    }
-    if (findKey?.[1]) {
-      const findKeyValue = findKey[1];
-      let keyover = [],
-        usflag = "";
-      if (addflag) {
-        const index = outList.indexOf(findKeyValue);
-        if (index !== -1) {
-          usflag = FG[index];
-          usflag = usflag === "🇹🇼" ? "🇨🇳" : usflag;
-        }
-      }
-      keyover = keyover
-        .concat(firstName, usflag, nNames, findKeyValue, retainKey, ikey, ikeys)
-        .filter((k) => k !== "");
-      e.name = keyover.join(FGF);
-    } else {
-      if (nm) {
-        e.name = FNAME + FGF + e.name;
-      } else {
-        e.name = null;
-      }
-    }
-  });
-  pro = pro.filter((e) => e.name !== null);
-  jxh(pro);
-  numone && oneP(pro);
-  blpx && (pro = fampx(pro));
-  key && (pro = pro.filter((e) => !keyb.test(e.name)));
-  return pro;
+function formatRate(numStr) {
+  const n = Number(numStr);
+  if (!Number.isFinite(n) || n <= 0 || n === 1 || n > 100) return "";
+  return `${n}x`;
 }
 
-// prettier-ignore
-function getList(arg) { switch (arg) { case 'us': return EN; case 'gq': return FG; case 'quan': return QC; default: return ZH; }}
-// prettier-ignore
-function jxh(e) { const n = e.reduce((e, n) => { const t = e.find((e) => e.name === n.name); if (t) { t.count++; t.items.push({ ...n, name: `${n.name}${XHFGF}${t.count.toString().padStart(2, "0")}`, }); } else { e.push({ name: n.name, count: 1, items: [{ ...n, name: `${n.name}${XHFGF}01` }], }); } return e; }, []);const t=(typeof Array.prototype.flatMap==='function'?n.flatMap((e) => e.items):n.reduce((acc, e) => acc.concat(e.items),[])); e.splice(0, e.length, ...t); return e;}
-// prettier-ignore
-function oneP(e) { const t = e.reduce((e, t) => { const n = t.name.replace(/[^A-Za-z0-9\u00C0-\u017F\u4E00-\u9FFF]+\d+$/, ""); if (!e[n]) { e[n] = []; } e[n].push(t); return e; }, {}); for (const e in t) { if (t[e].length === 1 && t[e][0].name.endsWith("01")) {/* const n = t[e][0]; n.name = e;*/ t[e][0].name= t[e][0].name.replace(/[^.]01/, "") } } return e; }
-// prettier-ignore
-function fampx(pro) { const wis = []; const wnout = []; for (const proxy of pro) { const fan = specialRegex.some((regex) => regex.test(proxy.name)); if (fan) { wis.push(proxy); } else { wnout.push(proxy); } } const sps = wis.map((proxy) => specialRegex.findIndex((regex) => regex.test(proxy.name)) ); wis.sort( (a, b) => sps[wis.indexOf(a)] - sps[wis.indexOf(b)] || a.name.localeCompare(b.name) ); wnout.sort((a, b) => pro.indexOf(a) - pro.indexOf(b)); return wnout.concat(wis);}
+function extractRate(name) {
+  if (!name) return "";
+  let m;
+
+  m = RATE_SUPER_PREFIX_REG.exec(name) || RATE_SUPER_SUFFIX_REG.exec(name);
+  if (m) return formatRate(decodeSuperscriptNum(m[1]));
+
+  m = RATE_CN_PREFIX_REG.exec(name);
+  if (m) return formatRate(m[1]);
+
+  m = RATE_SUFFIX_REG.exec(name);
+  if (m) return formatRate(m[1]);
+
+  m = RATE_TIMES_PREFIX_REG.exec(name);
+  if (m) return formatRate(m[1]);
+
+  m = RATE_X_PREFIX_REG.exec(name);
+  if (m) return formatRate(m[1]);
+
+  return "";
+}
+
+// ==================== 国家/地区数据表（按常用代理地区优先排序） ====================
+// 每项格式: [code, zh, en, zhAliases?, enAliases?, codeAliases?]
+// flag 由 code 自动派生；zh / en / code 本身会自动加入对应识别表，无需重复书写
+
+const RAW_COUNTRIES = [
+  // ---- 高频代理地区 ----
+  [
+    "HK",
+    "香港",
+    "Hong Kong",
+    ["港岛", "九龙", "沙田", "荃湾", ...transit("港", "深沪滬呼京广廣杭中粤粵莞珠")],
+    ["Hongkong"],
+    ["HKG"],
+  ],
+  [
+    "TW",
+    "台湾",
+    "Taiwan",
+    [
+      "臺灣", "台北", "臺北", "新北", "新台", "桃园", "桃園", "新竹",
+      "台中", "臺中", "台南", "臺南", "高雄", "彰化", "花莲", "花蓮",
+      ...transit("台", "深沪滬呼京广廣杭粤粵"),
+    ],
+    ["Taipei", "New Taipei", "Taoyuan", "Hsinchu", "Taichung", "Tainan", "Kaohsiung", "Changhua"],
+    ["TPE"],
+  ],
+  [
+    "JP",
+    "日本",
+    "Japan",
+    [
+      "东京", "東京", "大阪", "大坂", "名古屋", "福冈", "福岡", "札幌", "埼玉", "冲绳", "沖繩",
+      ...transit("日", "深沪滬呼京广廣杭中辽遼粤粵"),
+    ],
+    ["Tokyo", "Osaka", "Nagoya", "Fukuoka", "Sapporo", "Saitama", "Okinawa"],
+    ["NRT", "HND", "KIX"],
+  ],
+  [
+    "SG",
+    "新加坡",
+    "Singapore",
+    ["狮城", "獅城", "星加坡", "星洲", ...transit("新", "深沪滬呼京广廣杭粤粵")],
+    [],
+    ["SIN"],
+  ],
+  [
+    "US",
+    "美国",
+    "United States",
+    [
+      "美國", "美西", "美东", "美東", "美中",
+      "洛杉矶", "洛杉磯", "圣何塞", "聖何塞", "圣荷西", "聖荷西", "硅谷", "矽谷",
+      "西雅图", "西雅圖", "旧金山", "舊金山", "三藩市", "三藩", "达拉斯", "達拉斯",
+      "芝加哥", "纽约", "紐約", "阿什本", "凤凰城", "鳳凰城", "亚特兰大", "亞特蘭大",
+      "迈阿密", "邁阿密", "波特兰", "波特蘭", "俄勒冈", "俄勒岡", "哥伦布", "哥倫布",
+      "密歇根", "拉斯维加斯", "盐湖城", "丹佛", "休斯顿", "休士頓", "波士顿", "波士頓",
+      "华盛顿", "華盛頓", "弗吉尼亚", "弗吉尼亞", "新泽西", "新澤西",
+      ...transit("美"),
+    ],
+    [
+      "America", "Los Angeles", "San Jose", "Silicon Valley", "Seattle", "San Francisco",
+      "Dallas", "Chicago", "New York", "Ashburn", "Phoenix", "Atlanta", "Miami",
+      "Portland", "Oregon", "Virginia", "Washington", "Columbus", "Michigan",
+      "Las Vegas", "Denver", "Houston", "Boston", "New Jersey", "California",
+      "Texas", "Santa Clara", "Fremont", "Buffalo", "Salt Lake City",
+    ],
+    ["USA", "LAX", "SJC", "SFO", "SEA", "DFW", "ORD", "JFK", "EWR", "IAD", "MIA", "ATL"],
+  ],
+  [
+    "KR",
+    "韩国",
+    "South Korea",
+    [
+      "韓國", "南韩", "南韓", "首尔", "首爾", "汉城", "漢城", "釜山", "仁川", "春川", "大田", "光州", "大邱",
+      ...transit("韩", "深沪滬呼京广廣杭中辽遼"),
+    ],
+    ["Korea", "Seoul", "Busan", "Incheon", "Inchon", "Chuncheon", "Daejeon", "Gwangju", "Daegu"],
+    ["ROK", "ICN"],
+  ],
+  [
+    "GB",
+    "英国",
+    "United Kingdom",
+    [
+      "英國", "伦敦", "倫敦", "曼彻斯特", "曼徹斯特", "伯明翰", "格拉斯哥", "考文垂",
+      ...transit("英", "深沪滬呼京广廣杭"),
+    ],
+    ["Great Britain", "Britain", "England", "London", "Manchester", "Birmingham", "Glasgow", "Coventry"],
+    ["UK", "LHR"],
+  ],
+  [
+    "DE",
+    "德国",
+    "Germany",
+    [
+      "德國", "德意志", "法兰克福", "法蘭克福", "柏林", "慕尼黑", "杜塞尔多夫", "杜塞爾多夫", "纽伦堡", "紐倫堡", "汉堡", "漢堡",
+      ...transit("德", "深沪滬呼京广廣杭"),
+    ],
+    ["Deutschland", "Frankfurt", "Berlin", "Munich", "Düsseldorf", "Dusseldorf", "Nuremberg", "Hamburg"],
+    ["FRA"],
+  ],
+  [
+    "FR",
+    "法国",
+    "France",
+    ["法國", "巴黎", "马赛", "馬賽", "斯特拉斯堡", "史特拉斯堡", "里昂"],
+    ["Paris", "Marseille", "Strasbourg", "Strassbourg", "Lyon"],
+    ["CDG"],
+  ],
+  [
+    "NL",
+    "荷兰",
+    "Netherlands",
+    ["荷蘭", "阿姆斯特丹", "鹿特丹"],
+    ["Holland", "Amsterdam", "Rotterdam"],
+    ["AMS"],
+  ],
+  [
+    "CA",
+    "加拿大",
+    "Canada",
+    ["多伦多", "多倫多", "温哥华", "溫哥華", "蒙特利尔", "蒙特婁"],
+    ["Toronto", "Vancouver", "Montreal"],
+    ["YYZ", "YVR"],
+  ],
+  [
+    "AU",
+    "澳大利亚",
+    "Australia",
+    [
+      "澳大利亞", "澳洲", "土澳", "墨尔本", "墨爾本", "悉尼", "雪梨", "布里斯班", "布里斯本", "珀斯", "阿德莱德",
+      ...transit("澳", "深沪滬呼京广廣杭"),
+    ],
+    ["Melbourne", "Sydney", "Brisbane", "Perth", "Adelaide"],
+    ["SYD", "MEL"],
+  ],
+  [
+    "RU",
+    "俄罗斯",
+    "Russia",
+    ["俄羅斯", "俄国", "俄國", "莫斯科", "圣彼得堡", "聖彼得堡", "新西伯利亚", "新西伯利亞", "伯力", "海参崴"],
+    ["Moscow", "Saint Petersburg", "St. Petersburg", "St Petersburg", "Novosibirsk", "Khabarovsk"],
+  ],
+  [
+    "IN",
+    "印度",
+    "India",
+    ["孟买", "孟買", "德里", "班加罗尔", "班加羅爾", "加尔各答", "加爾各答", "钦奈", "清奈", "欽奈", "海得拉巴", "浦那"],
+    ["Mumbai", "Delhi", "Bangalore", "Bengaluru", "Kolkata", "Chennai", "Hyderabad", "Pune"],
+    ["BOM"],
+  ],
+  [
+    "TR",
+    "土耳其",
+    "Turkey",
+    ["伊斯坦布尔", "伊斯坦堡", "安卡拉"],
+    ["Türkiye", "Turkiye", "Istanbul", "Ankara"],
+    ["IST"],
+  ],
+  [
+    "AE",
+    "阿联酋",
+    "United Arab Emirates",
+    ["阿聯酋", "阿拉伯联合酋长国", "阿拉伯聯合大公國", "迪拜", "杜拜", "阿布扎比", "阿布达比", "阿布達比"],
+    ["Dubai", "Abu Dhabi"],
+    ["UAE", "DXB"],
+  ],
+  [
+    "MY",
+    "马来西亚",
+    "Malaysia",
+    ["馬來西亞", "马来", "馬來", "吉隆坡", "槟城", "檳城", "新山", "柔佛"],
+    ["Malay", "Kuala Lumpur", "Penang", "Johor"],
+    ["KUL"],
+  ],
+  [
+    "ID",
+    "印度尼西亚",
+    "Indonesia",
+    ["印度尼西亞", "印尼", "雅加达", "雅加達", "泗水", "巴厘", "峇里"],
+    ["Jakarta", "Surabaya", "Bali"],
+    ["CGK"],
+  ],
+  [
+    "TH",
+    "泰国",
+    "Thailand",
+    ["泰國", "曼谷", "清迈", "清邁", "普吉", "布吉"],
+    ["Bangkok", "Chiang Mai", "Phuket"],
+    ["BKK"],
+  ],
+  [
+    "VN",
+    "越南",
+    "Vietnam",
+    ["胡志明", "河内", "河內", "岘港", "峴港"],
+    ["Viet Nam", "Ho Chi Minh", "Hanoi"],
+    ["SGN"],
+  ],
+  [
+    "PH",
+    "菲律宾",
+    "Philippines",
+    ["菲律賓", "马尼拉", "馬尼拉"],
+    ["Manila"],
+    ["MNL"],
+  ],
+  [
+    "MO",
+    "澳门",
+    "Macao",
+    ["澳門"],
+    ["Macau"],
+  ],
+  [
+    "CH",
+    "瑞士",
+    "Switzerland",
+    ["苏黎世", "蘇黎世", "日内瓦", "日內瓦"],
+    ["Zurich", "Geneva"],
+  ],
+  [
+    "IT",
+    "意大利",
+    "Italy",
+    ["義大利", "米兰", "米蘭", "罗马", "羅馬"],
+    ["Milan", "Rome"],
+  ],
+  [
+    "ES",
+    "西班牙",
+    "Spain",
+    ["马德里", "馬德里", "巴塞罗那", "巴塞隆納"],
+    ["España", "Espana", "Madrid", "Barcelona"],
+  ],
+  [
+    "PL",
+    "波兰",
+    "Poland",
+    ["波蘭", "华沙", "華沙"],
+    ["Polska", "Warsaw"],
+  ],
+  [
+    "SE",
+    "瑞典",
+    "Sweden",
+    ["斯德哥尔摩", "斯德哥爾摩"],
+    ["Stockholm"],
+  ],
+  [
+    "NO",
+    "挪威",
+    "Norway",
+    ["奥斯陆", "奧斯陸"],
+    ["Norge", "Oslo"],
+  ],
+  [
+    "FI",
+    "芬兰",
+    "Finland",
+    ["芬蘭", "赫尔辛基", "赫爾辛基"],
+    ["Suomi", "Helsinki"],
+  ],
+  [
+    "DK",
+    "丹麦",
+    "Denmark",
+    ["丹麥", "哥本哈根"],
+    ["Copenhagen"],
+  ],
+  [
+    "IE",
+    "爱尔兰",
+    "Ireland",
+    ["愛爾蘭", "都柏林"],
+    ["Dublin"],
+  ],
+  [
+    "AT",
+    "奥地利",
+    "Austria",
+    ["奧地利", "维也纳", "維也納"],
+    ["Vienna"],
+  ],
+  [
+    "BE",
+    "比利时",
+    "Belgium",
+    ["比利時", "布鲁塞尔", "布魯塞爾"],
+    ["Brussels"],
+  ],
+  [
+    "CZ",
+    "捷克",
+    "Czech Republic",
+    ["捷克共和国", "捷克共和國", "布拉格"],
+    ["Czechia", "Czech", "Prague"],
+  ],
+  [
+    "PT",
+    "葡萄牙",
+    "Portugal",
+    ["里斯本"],
+    ["Lisbon"],
+  ],
+  [
+    "GR",
+    "希腊",
+    "Greece",
+    ["希臘", "雅典"],
+    ["Hellas", "Athens"],
+  ],
+  [
+    "HU",
+    "匈牙利",
+    "Hungary",
+    ["布达佩斯", "布達佩斯"],
+    ["Budapest"],
+  ],
+  [
+    "UA",
+    "乌克兰",
+    "Ukraine",
+    ["烏克蘭", "基辅", "基輔"],
+    ["Kyiv", "Kiev"],
+  ],
+  [
+    "NZ",
+    "新西兰",
+    "New Zealand",
+    ["新西蘭", "紐西蘭", "奥克兰", "奧克蘭", "惠灵顿", "威靈頓", "惠靈頓"],
+    ["Auckland", "Wellington"],
+  ],
+  [
+    "BR",
+    "巴西",
+    "Brazil",
+    ["圣保罗", "聖保羅", "里约", "里約"],
+    ["São Paulo", "Sao Paulo"],
+  ],
+  [
+    "AR",
+    "阿根廷",
+    "Argentina",
+    ["布宜诺斯艾利斯"],
+    ["Buenos Aires"],
+  ],
+  [
+    "CL",
+    "智利",
+    "Chile",
+    ["圣地亚哥", "聖地牙哥"],
+    ["Santiago"],
+  ],
+  [
+    "MX",
+    "墨西哥",
+    "Mexico",
+    ["墨西哥城"],
+  ],
+  [
+    "ZA",
+    "南非",
+    "South Africa",
+    ["约翰内斯堡", "約翰尼斯堡", "开普敦", "開普敦"],
+    ["Johannesburg", "Cape Town"],
+    ["RSA"],
+  ],
+  [
+    "IL",
+    "以色列",
+    "Israel",
+    ["特拉维夫", "特拉維夫"],
+    ["Tel Aviv"],
+  ],
+  [
+    "SA",
+    "沙特阿拉伯",
+    "Saudi Arabia",
+    ["沙特", "沙烏地阿拉伯", "沙烏地", "利雅得", "吉达"],
+    ["Riyadh", "Jeddah"],
+    ["KSA"],
+  ],
+  [
+    "NG",
+    "尼日利亚",
+    "Nigeria",
+    ["奈及利亞"],
+  ],
+  [
+    "EG",
+    "埃及",
+    "Egypt",
+  ],
+  [
+    "PK",
+    "巴基斯坦",
+    "Pakistan",
+  ],
+  [
+    "KP",
+    "朝鲜",
+    "North Korea",
+    ["朝鮮", "北韩", "北韓"],
+    [],
+    ["DPRK"],
+  ],
+
+  // ---- 其他国家与地区 ----
+  ["AF", "阿富汗", "Afghanistan"],
+  ["AX", "奥兰群岛", "Ahvenanmaa", ["奧蘭群島", "奥兰"], ["Åland Islands", "Aland Islands", "Åland"]],
+  ["AL", "阿尔巴尼亚", "Albania", ["阿爾巴尼亞"]],
+  ["DZ", "阿尔及利亚", "Algeria", ["阿爾及利亞"]],
+  ["AD", "安道尔", "Andorra", ["安道爾"]],
+  ["AO", "安哥拉", "Angola"],
+  ["AQ", "南极", "Antarctica", ["南極", "南极洲", "南極洲"]],
+  ["AM", "亚美尼亚", "Armenia", ["亞美尼亞"]],
+  ["AZ", "阿塞拜疆", "Azerbaijan"],
+  ["BH", "巴林", "Bahrain"],
+  ["BD", "孟加拉国", "Bangladesh", ["孟加拉"]],
+  ["BB", "巴巴多斯", "Barbados", ["巴貝多"]],
+  ["BY", "白俄罗斯", "Belarus", ["白俄羅斯"]],
+  ["BZ", "伯利兹", "Belize", ["貝里斯", "貝里茲"]],
+  ["BJ", "贝宁", "Benin", ["貝寧"]],
+  ["BM", "百慕达", "Bermuda", ["百慕達", "百慕大"]],
+  ["BT", "不丹", "Bhutan"],
+  ["BO", "玻利维亚", "Bolivia", ["玻利維亞"]],
+  ["BA", "波斯尼亚和黑塞哥维那", "Bosnia and Herzegovina", ["波斯尼亞和黑塞哥維那", "波斯尼亚", "波斯尼亞", "波黑共和国", "波黑"], [], ["BiH"]],
+  ["BW", "博茨瓦纳", "Botswana", ["波札那"]],
+  ["VG", "英属维京群岛", "British Virgin Islands", ["英属维尔京群岛", "英属维京", "英屬維京群島", "英屬維爾京群島", "英屬維京"], [], ["BVI"]],
+  ["BN", "文莱", "Brunei", ["文萊", "汶萊"]],
+  ["BG", "保加利亚", "Bulgaria", ["保加利亞"]],
+  ["BF", "布基纳法索", "Burkina Faso", ["布基納法索"]],
+  ["BI", "布隆迪", "Burundi"],
+  ["KH", "柬埔寨", "Cambodia", ["高棉"]],
+  ["CM", "喀麦隆", "Cameroon", ["喀麥隆"]],
+  ["CV", "佛得角", "Cabo Verde", ["維德角"], ["Cape Verde"]],
+  ["KY", "开曼群岛", "Cayman Islands", ["开曼", "開曼群島", "開曼"], ["Caymans"]],
+  ["CF", "中非共和国", "Central African Republic", ["中非"], [], ["CAR"]],
+  ["TD", "乍得", "Chad", ["查德"]],
+  ["CO", "哥伦比亚", "Colombia", ["哥倫比亞"]],
+  ["KM", "科摩罗", "Comoros", ["葛摩"]],
+  ["CG", "刚果(布)", "Congo-Brazzaville", ["刚果（布）", "刚果布", "剛果(布)", "剛果（布）", "剛果布"], ["Republic of the Congo"]],
+  ["CD", "刚果(金)", "Congo-Kinshasa", ["刚果（金）", "刚果金", "剛果(金)", "剛果（金）", "剛果金"], ["Democratic Republic of the Congo"], ["DRC"]],
+  ["CR", "哥斯达黎加", "Costa Rica", ["哥斯達黎加"]],
+  ["CI", "科特迪瓦", "Côte d'Ivoire", ["象牙海岸"], ["Cote d'Ivoire", "Ivory Coast"]],
+  ["HR", "克罗地亚", "Croatia", ["克羅地亞"]],
+  ["CU", "古巴", "Cuba"],
+  ["CW", "库拉索", "Curacao", ["庫拉索"], ["Curaçao"]],
+  ["CY", "塞浦路斯", "Cyprus", ["賽普勒斯"]],
+  ["DJ", "吉布提", "Djibouti", ["吉布地"]],
+  ["DO", "多米尼加", "Dominican Republic", ["多米尼加共和国", "多米尼加共和國"], ["Dominican"]],
+  ["EC", "厄瓜多尔", "Ecuador", ["厄瓜多爾"]],
+  ["SV", "萨尔瓦多", "El Salvador", ["薩爾瓦多"], ["Salvador"]],
+  ["GQ", "赤道几内亚", "Equatorial Guinea", ["赤道幾內亞"]],
+  ["ER", "厄立特里亚", "Eritrea", ["厄利垂亞"]],
+  ["EE", "爱沙尼亚", "Estonia", ["愛沙尼亞"]],
+  ["SZ", "斯威士兰", "Eswatini", ["史瓦帝尼", "斯瓦帝尼"], ["Swaziland"]],
+  ["ET", "埃塞俄比亚", "Ethiopia", ["埃塞俄比亞"]],
+  ["FO", "法罗群岛", "Faroe Islands", ["法羅群島"], ["Faroe"]],
+  ["FJ", "斐济", "Fiji", ["斐濟"]],
+  ["GA", "加蓬", "Gabon"],
+  ["GM", "冈比亚", "Gambia", ["岡比亞"]],
+  ["GE", "格鲁吉亚", "Georgia", ["格魯吉亞"]],
+  ["GH", "加纳", "Ghana", ["加納"]],
+  ["GI", "直布罗陀", "Gibraltar", ["直布羅陀"]],
+  ["GL", "格陵兰", "Greenland", ["格陵蘭"], ["Kalaallit Nunaat"]],
+  ["GU", "关岛", "Guam", ["關島"], ["Guåhån"]],
+  ["GT", "危地马拉", "Guatemala", ["瓜地馬拉"]],
+  ["GN", "几内亚", "Guinea", ["幾內亞"]],
+  ["GY", "圭亚那", "Guyana", ["圭亞那"]],
+  ["HT", "海地", "Haiti"],
+  ["HN", "洪都拉斯", "Honduras", ["宏都拉斯"]],
+  ["IS", "冰岛", "Iceland", ["冰島"]],
+  ["IR", "伊朗", "Iran", ["波斯"], ["Persia"]],
+  ["IQ", "伊拉克", "Iraq"],
+  ["IM", "马恩岛", "Isle of Man", ["馬恩島", "曼島"], ["Mann"]],
+  ["JM", "牙买加", "Jamaica", ["牙買加"]],
+  ["JO", "约旦", "Jordan", ["約旦"]],
+  ["KZ", "哈萨克斯坦", "Kazakhstan", ["哈薩克斯坦", "哈萨克"], ["Kazakstan", "Kazakh"]],
+  ["KE", "肯尼亚", "Kenya", ["肯尼亞"]],
+  ["KW", "科威特", "Kuwait"],
+  ["KG", "吉尔吉斯斯坦", "Kyrgyzstan", ["吉爾吉斯斯坦", "吉尔吉斯"], ["Kyrgyz"]],
+  ["LA", "老挝", "Laos", ["老撾", "寮國"]],
+  ["LV", "拉脱维亚", "Latvia", ["拉脫維亞"]],
+  ["LB", "黎巴嫩", "Lebanon"],
+  ["LS", "莱索托", "Lesotho", ["賴索托"]],
+  ["LR", "利比里亚", "Liberia", ["賴比瑞亞"]],
+  ["LY", "利比亚", "Libya", ["利比亞"]],
+  ["LI", "列支敦士登", "Liechtenstein", [], ["Liechtensteins"]],
+  ["LT", "立陶宛", "Lithuania"],
+  ["LU", "卢森堡", "Luxembourg", ["盧森堡"]],
+  ["MK", "北马其顿", "North Macedonia", ["北馬其頓", "马其顿", "馬其頓"], ["Macedonia"]],
+  ["MG", "马达加斯加", "Madagascar", ["馬達加斯加"]],
+  ["MW", "马拉维", "Malawi", ["馬拉維"]],
+  ["MV", "马尔代夫", "Maldives", ["馬爾地夫"]],
+  ["ML", "马里", "Mali", ["馬利"]],
+  ["MT", "马耳他", "Malta", ["馬耳他"]],
+  ["MH", "马绍尔群岛", "Marshall Islands", ["馬紹爾群島"]],
+  ["MR", "毛利塔尼亚", "Mauritania", ["毛里塔尼亚", "茅利塔尼亞"]],
+  ["MU", "毛里求斯", "Mauritius", ["模里西斯", "毛里裘斯"]],
+  ["FM", "密克罗尼西亚", "Micronesia", ["密克羅尼西亞"], ["Federated States of Micronesia"], ["FSM"]],
+  ["MD", "摩尔多瓦", "Moldova", ["摩爾多瓦"]],
+  ["MC", "摩纳哥", "Monaco", ["摩納哥"]],
+  ["MN", "蒙古", "Mongolia"],
+  ["ME", "黑山", "Montenegro", ["黑山共和国", "蒙特内格罗", "蒙特內哥羅"], ["Crna Gora"]],
+  ["MA", "摩洛哥", "Morocco"],
+  ["MZ", "莫桑比克", "Mozambique", ["莫三比克"]],
+  ["MM", "缅甸", "Myanmar", ["緬甸"], ["Myanmar(Burma)", "Burma"]],
+  ["NA", "纳米比亚", "Namibia", ["納米比亞"]],
+  ["NP", "尼泊尔", "Nepal", ["尼泊爾"]],
+  ["NI", "尼加拉瓜", "Nicaragua"],
+  ["NE", "尼日尔", "Niger", ["尼日爾"]],
+  ["OM", "阿曼", "Oman"],
+  ["PW", "帕劳", "Palau", ["帛琉"]],
+  ["PS", "巴勒斯坦", "Palestine"],
+  ["PA", "巴拿马", "Panama", ["巴拿馬"]],
+  ["PG", "巴布亚新几内亚", "Papua New Guinea", ["巴布亞新幾內亞", "巴新"]],
+  ["PY", "巴拉圭", "Paraguay"],
+  ["PE", "秘鲁", "Peru", ["祕魯"]],
+  ["PR", "波多黎各", "Puerto Rico"],
+  ["QA", "卡塔尔", "Qatar", ["卡塔爾", "卡達"]],
+  ["RE", "留尼汪", "Réunion", ["留尼旺"], ["Reunion"]],
+  ["RO", "罗马尼亚", "Romania", ["羅馬尼亞"]],
+  ["RW", "卢旺达", "Rwanda", ["盧旺達"]],
+  ["SM", "圣马力诺", "San Marino", ["聖馬利諾"]],
+  ["KN", "圣基茨和尼维斯", "St Kitts and Nevis", ["聖基茨和尼維斯"], ["Saint Kitts and Nevis", "St. Kitts and Nevis"]],
+  ["LC", "圣卢西亚", "St Lucia", ["聖露西亞"], ["Saint Lucia", "St. Lucia"]],
+  ["VC", "圣文森特和格林纳丁斯", "St Vincent and the Grenadines", ["圣文森特", "聖文森及格瑞那丁", "聖文森"], ["Saint Vincent and the Grenadines", "St. Vincent and the Grenadines"]],
+  ["SN", "塞内加尔", "Senegal", ["塞內加爾"]],
+  ["RS", "塞尔维亚", "Serbia", ["塞爾維亞"]],
+  ["SC", "塞舌尔", "Seychelles", ["塞舌爾", "塞席爾"]],
+  ["SL", "塞拉利昂", "Sierra Leone"],
+  ["SK", "斯洛伐克", "Slovakia"],
+  ["SI", "斯洛文尼亚", "Slovenia", ["斯洛維尼亞"]],
+  ["SB", "所罗门群岛", "Solomon Islands", ["所罗门", "所羅門群島", "所羅門"]],
+  ["SO", "索马里", "Somalia", ["索馬利亞", "索馬里"]],
+  ["SS", "南苏丹", "South Sudan", ["南蘇丹"]],
+  ["LK", "斯里兰卡", "Sri Lanka", ["斯里蘭卡", "锡兰", "錫蘭"], ["Ceylon"]],
+  ["SD", "苏丹", "Sudan", ["蘇丹"]],
+  ["SR", "苏里南", "Suriname", ["蘇里南", "蘇利南"]],
+  ["SY", "叙利亚", "Syria", ["敘利亞"]],
+  ["TJ", "塔吉克斯坦", "Tajikistan", ["塔吉克"], ["Tajikstan"]],
+  ["TZ", "坦桑尼亚", "Tanzania", ["坦尚尼亞"]],
+  ["TL", "东帝汶", "Timor-Leste", ["東帝汶"], ["East Timor"]],
+  ["TG", "多哥", "Togo"],
+  ["TO", "汤加", "Tonga", ["東加"]],
+  ["TT", "特立尼达和多巴哥", "Trinidad and Tobago", ["千里達及托巴哥", "千托"]],
+  ["TN", "突尼斯", "Tunisia", ["突尼西亞"]],
+  ["TM", "土库曼斯坦", "Turkmenistan", ["土库曼", "土庫曼斯坦", "土庫曼"]],
+  ["VI", "美属维京群岛", "U.S. Virgin Islands", ["美属维尔京群岛", "美属维京", "美屬維京群島", "美屬維京"], ["US Virgin Islands"], ["USVI"]],
+  ["UG", "乌干达", "Uganda", ["烏干達"]],
+  ["UY", "乌拉圭", "Uruguay", ["烏拉圭"]],
+  ["UZ", "乌兹别克斯坦", "Uzbekistan", ["乌兹别克", "烏茲別克斯坦", "烏茲別克"], ["Uzbek"]],
+  ["VU", "瓦努阿图", "Vanuatu", ["萬那杜"]],
+  ["VA", "梵蒂冈", "Vatican", ["梵蒂岡"], ["Holy See"]],
+  ["VE", "委内瑞拉", "Venezuela", ["委內瑞拉"]],
+  ["EH", "西撒哈拉", "Western Sahara"],
+  ["YE", "也门", "Yemen", ["也門", "葉門"]],
+  ["ZM", "赞比亚", "Zambia", ["尚比亞", "贊比亞"]],
+  ["ZW", "津巴布韦", "Zimbabwe", ["津巴布韋", "辛巴威"]],
+];
+
+// 常见英文停用词（小写或首字母大写时不当作国家代码，仅全大写时识别）
+const UPPERCASE_ONLY_CODES = new Set([
+  "AM", "AT", "BE", "BY", "DO", "ES", "ET", "IS", "IT", "LA",
+  "MA", "ME", "NE", "NO", "OM", "PA", "PE", "RE", "SE", "SO", "TO",
+]);
+
+const FLAG_PAIR_REG = /\uD83C[\uDDE6-\uDDFF]\uD83C[\uDDE6-\uDDFF]/g;
+const DATA_UNIT_REG = /\d+(?:\.\d+)?\s*[GMKT]B(?=$|[^A-Za-z])/gi;
+const DOTTED_CODE_REG = /(^|[^A-Za-z])(U\.S\.A\.?|U\.S\.|U\.K\.)(?=$|[^A-Za-z])/gi;
+const ASCII_TOKEN_REG = /[A-Za-z]+/g;
+
+// ==================== 预编译高性能匹配引擎 ====================
+
+function normalizeEnKey(str) {
+  return str.toLowerCase().replace(/[\s._-]+/g, "");
+}
+
+function buildEnPattern(str) {
+  // 允许英文词之间匹配空格、连字符、下划线、点或紧凑连写（如 HongKong / SouthAfrica）
+  return str
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean)
+    .map(escapeRegExp)
+    .join("[\\s._-]*");
+}
+
+function buildMatchers() {
+  const countries = [];
+  const flagMap = new Map();
+  const zhMap = new Map();
+  const enMap = new Map();
+  const codeMap = new Map(); // UPPER_CODE -> { country, priority }
+
+  const zhKeys = [];
+  const enPatterns = [];
+  const seenEnPats = new Set();
+
+  for (let i = 0; i < RAW_COUNTRIES.length; i++) {
+    const [code, zh, en, zhAliases = [], enAliases = [], codeAliases = []] = RAW_COUNTRIES[i];
+    const flag = codeToFlag(code);
+    const country = { code, flag, zh, en, priority: i };
+    countries.push(country);
+
+    flagMap.set(flag, country);
+
+    // 注册中文词条
+    for (const term of [zh, ...zhAliases]) {
+      if (term && !zhMap.has(term)) {
+        zhMap.set(term, country);
+        zhKeys.push(term);
+      }
+    }
+
+    // 注册英文全称与城市别名
+    for (const term of [en, ...enAliases]) {
+      if (!term) continue;
+      const key = normalizeEnKey(term);
+      if (!key) continue;
+      if (!enMap.has(key)) enMap.set(key, country);
+      const pat = buildEnPattern(term);
+      const patLower = pat.toLowerCase();
+      if (!seenEnPats.has(patLower)) {
+        seenEnPats.add(patLower);
+        enPatterns.push({ len: term.length, pat });
+      }
+    }
+
+    // 注册英文缩写/代码
+    for (const alias of [code, ...codeAliases]) {
+      const upper = alias.toUpperCase();
+      if (upper && !codeMap.has(upper)) {
+        codeMap.set(upper, country);
+      }
+    }
+  }
+
+  // 按长度降序编译，彻底消除子串误匹配（如 印度尼西亚/印度、白俄罗斯/俄罗斯、索马里/马里、巴布亚新几内亚/几内亚、North Korea/Korea）
+  zhKeys.sort((a, b) => b.length - a.length);
+  const zhReg = new RegExp(zhKeys.map(escapeRegExp).join("|"));
+
+  enPatterns.sort((a, b) => b.len - a.len);
+  const enReg = new RegExp(
+    `(?:^|[^A-Za-z])(${enPatterns.map((item) => item.pat).join("|")})(?=$|[^A-Za-z])`,
+    "i"
+  );
+
+  function matchZh(name) {
+    const m = zhReg.exec(name);
+    return m ? zhMap.get(m[0]) || null : null;
+  }
+
+  function matchFlag(name) {
+    FLAG_PAIR_REG.lastIndex = 0;
+    let m;
+    while ((m = FLAG_PAIR_REG.exec(name)) !== null) {
+      const found = flagMap.get(m[0]);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function matchEn(name) {
+    const m = enReg.exec(name);
+    if (!m) return null;
+    return enMap.get(normalizeEnKey(m[1])) || null;
+  }
+
+  function matchCode(name) {
+    // 排除流量单位如 100GB / 50GB，防止误匹配英国 GB；同时兼容 U.S. / U.S.A. / U.K.
+    const cleaned = name
+      .replace(DATA_UNIT_REG, " ")
+      .replace(DOTTED_CODE_REG, (_, pre, abbr) => `${pre}${abbr.replace(/\./g, "")}`);
+    let bestUpper = null;
+    let bestLower = null;
+
+    ASCII_TOKEN_REG.lastIndex = 0;
+    let m;
+    while ((m = ASCII_TOKEN_REG.exec(cleaned)) !== null) {
+      const token = m[0];
+      if (token.length < 2 || token.length > 4) continue;
+      const upper = token.toUpperCase();
+      const country = codeMap.get(upper);
+      if (!country) continue;
+
+      if (token === upper) {
+        if (!bestUpper || country.priority < bestUpper.priority) {
+          bestUpper = country;
+        }
+      } else if (!UPPERCASE_ONLY_CODES.has(upper)) {
+        if (!bestLower || country.priority < bestLower.priority) {
+          bestLower = country;
+        }
+      }
+    }
+    return bestUpper || bestLower || null;
+  }
+
+  return { zh: matchZh, flag: matchFlag, en: matchEn, code: matchCode };
+}
+
+let cachedMatchers = null;
+
+function getMatchers(noCache) {
+  if (noCache) return buildMatchers();
+  if (!cachedMatchers) cachedMatchers = buildMatchers();
+  return cachedMatchers;
+}
+
+function matchCountry(name, modes, matchers) {
+  for (const mode of modes) {
+    const fn = matchers[mode];
+    if (!fn) continue;
+    const found = fn(name);
+    if (found) return found;
+  }
+  return null;
+}
+
+function matchCustomLabels(name, keepRules) {
+  if (!keepRules.length) return [];
+  const matched = [];
+  const seen = new Set();
+  for (const rule of keepRules) {
+    if (seen.has(rule.to)) continue;
+    if (rule.primaryReg.test(name) || (rule.camelReg && rule.camelReg.test(name))) {
+      matched.push(rule.to);
+      seen.add(rule.to);
+    }
+  }
+  return matched;
+}
+
+// ==================== Sub-Store 主入口 ====================
+
+function operator(proxies) {
+  if (!Array.isArray(proxies) || proxies.length === 0) return proxies;
+
+  const args = typeof $arguments !== "undefined" && $arguments ? $arguments : {};
+  const inModes = parseInModes(getArg(args, "in"));
+  const outType = parseOutType(getArg(args, "out"));
+  const keepUnmatched = parseBool(getArg(args, "keepunmatched"), false);
+  const addFlag = parseBool(getArg(args, "flag"), false);
+  const providerTag = parseProvider(getArg(args, "provider"));
+  const keepRules = parseKeepRules(getArg(args, "keep"));
+  const noCache = parseBool(getArg(args, "noCache"), false);
+  const keepRate = parseBool(getArg(args, "keeprate"), false);
+  const clearInvalid = parseBool(getArg(args, "clear"), false);
+
+  const matchers = getMatchers(noCache);
+
+  // 按国家分组收集已匹配节点（保持国家首次出现顺序）
+  const countryGroups = new Map();
+  const unmatchedProxies = [];
+
+  for (const proxy of proxies) {
+    if (!proxy || typeof proxy !== "object") continue;
+    const rawName = typeof proxy.name === "string" ? proxy.name : "";
+
+    // 1. 清理乱名无效节点
+    if (clearInvalid && isInvalidNodeName(rawName)) continue;
+
+    // 2. 识别国家/地区
+    const country = matchCountry(rawName, inModes, matchers);
+    if (!country) {
+      if (keepUnmatched) {
+        if (providerTag) {
+          proxy.name = rawName ? `${providerTag} ${rawName}` : providerTag;
+        }
+        unmatchedProxies.push(proxy);
+      }
+      continue;
+    }
+
+    // 3. 提取自定义保留字段与倍率标识
+    const customs = matchCustomLabels(rawName, keepRules);
+    const rate = keepRate ? extractRate(rawName) : "";
+
+    let group = countryGroups.get(country.code);
+    if (!group) {
+      group = [];
+      countryGroups.set(country.code, group);
+    }
+    group.push({ proxy, country, customs, rate });
+  }
+
+  // 4. 按 [provider] flag 国家 序号 自定义保留 倍率保留 组装最终节点名
+  const result = [];
+  for (const group of countryGroups.values()) {
+    for (let i = 0; i < group.length; i++) {
+      const { proxy, country, customs, rate } = group[i];
+      const parts = [];
+
+      if (providerTag) parts.push(providerTag);
+      if (addFlag && outType !== "flag") parts.push(country.flag);
+      parts.push(country[outType]);
+      parts.push(String(i + 1).padStart(2, "0"));
+      if (customs.length > 0) parts.push(customs.join(" "));
+      if (rate) parts.push(rate);
+
+      proxy.name = parts.join(" ");
+      result.push(proxy);
+    }
+  }
+
+  if (unmatchedProxies.length > 0) {
+    for (const proxy of unmatchedProxies) {
+      result.push(proxy);
+    }
+  }
+
+  return result;
+}
