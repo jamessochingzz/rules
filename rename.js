@@ -2,8 +2,9 @@
  * Sub-Store 节点重命名脚本
  *
  * 输出格式：
- *   [provider] 国家/国旗(由 out= 组合决定) 序号 自定义保留 倍率保留
- *   示例（out=flag+zh）：[机场A] 🇭🇰 香港 01 IPLC GPT 2x
+ *   [provider] 国家/国旗(由 out= 组合决定) 自定义保留 序号 倍率保留
+ *   示例（out=flag+zh）：[机场A] 🇭🇰 香港 IPLC GPT 01 2x
+ *   同国家下，不同自定义保留分组各自独立从 01 开始编号（如 香港 01/02、香港 IPLC 01/02、香港 家宽 01/02）
  *
  * 用法：
  *   在 Sub-Store「脚本操作」中添加本脚本链接，并通过 # 拼接参数，多参数用 & 连接：
@@ -988,7 +989,7 @@ function operator(proxies) {
 
   const matchers = getMatchers(noCache);
 
-  // 按国家分组收集已匹配节点（保持国家首次出现顺序）
+  // 按「国家 -> 自定义保留分组」收集已匹配节点（同国家下不同自定义保留各自从 01 起编号）
   const countryGroups = new Map();
   const unmatchedProxies = [];
 
@@ -1014,32 +1015,40 @@ function operator(proxies) {
     // 3. 提取自定义保留字段与倍率标识
     const customs = matchCustomLabels(rawName, keepRules);
     const rate = keepRate ? extractRate(rawName) : "";
+    const customKey = customs.join("\0");
 
-    let group = countryGroups.get(country.code);
+    let subGroups = countryGroups.get(country.code);
+    if (!subGroups) {
+      subGroups = new Map();
+      countryGroups.set(country.code, subGroups);
+    }
+    let group = subGroups.get(customKey);
     if (!group) {
       group = [];
-      countryGroups.set(country.code, group);
+      subGroups.set(customKey, group);
     }
     group.push({ proxy, country, customs, rate });
   }
 
-  // 4. 按 [provider] out组合 序号 自定义保留 倍率保留 组装最终节点名
+  // 4. 组装最终节点名：[provider] out组合 自定义保留 序号 倍率保留
   const result = [];
-  for (const group of countryGroups.values()) {
-    for (let i = 0; i < group.length; i++) {
-      const { proxy, country, customs, rate } = group[i];
-      const parts = [];
+  for (const subGroups of countryGroups.values()) {
+    for (const group of subGroups.values()) {
+      for (let i = 0; i < group.length; i++) {
+        const { proxy, country, customs, rate } = group[i];
+        const parts = [];
 
-      if (providerTag) parts.push(providerTag);
-      for (const field of outFields) {
-        if (country[field]) parts.push(country[field]);
+        if (providerTag) parts.push(providerTag);
+        for (const field of outFields) {
+          if (country[field]) parts.push(country[field]);
+        }
+        if (customs.length > 0) parts.push(customs.join(" "));
+        parts.push(String(i + 1).padStart(2, "0"));
+        if (rate) parts.push(rate);
+
+        proxy.name = parts.join(" ");
+        result.push(proxy);
       }
-      parts.push(String(i + 1).padStart(2, "0"));
-      if (customs.length > 0) parts.push(customs.join(" "));
-      if (rate) parts.push(rate);
-
-      proxy.name = parts.join(" ");
-      result.push(proxy);
     }
   }
 
