@@ -1027,10 +1027,10 @@ function matchCustomLabels(name, keepRules) {
 }
 
 function compareOrderArrays(a, b) {
-  // 无自定义词分组（空数组）始终排最前，其余按 keep= 顺序字典序排列
+  // 有 keep 字段的按 keep= 输入顺序优先排序，无自定义词分组（空数组）排在同国家最后
   if (a.length === 0 && b.length === 0) return 0;
-  if (a.length === 0) return -1;
-  if (b.length === 0) return 1;
+  if (a.length === 0) return 1;
+  if (b.length === 0) return -1;
   const len = Math.min(a.length, b.length);
   for (let i = 0; i < len; i++) {
     if (a[i] !== b[i]) return a[i] - b[i];
@@ -1114,7 +1114,7 @@ function operator(proxies) {
     group.items.push({ proxy, rate });
   }
 
-  // 4. 按国家数据表顺序（Emby 在最后）及同国家内「普通节点优先，再按 keep= 顺序」输出
+  // 4. 按国家数据表顺序（Emby 在最后）及同国家内「keep= 字段优先、无后缀放最后」输出
   const result = [];
   const sortedCountries = Array.from(countryGroups.values()).sort(
     (a, b) => a.priority - b.priority
