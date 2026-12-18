@@ -442,7 +442,11 @@ rules:
     policy: Crypto
     update_interval: 86400
 - rule_set:
-    match: https://github.dytst.dev/https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/refs/heads/master/rule/Surge/Steam/Steam.list
+    match: https://github.dytst.dev/https://raw.githubusercontent.com/peiyingyao/Rule-for-OCD/refs/heads/master/rule/Surge/SteamCN/SteamCN.list
+    policy: DIRECT
+    update_interval: 86400
+- rule_set:
+    match: https://github.dytst.dev/https://raw.githubusercontent.com/peiyingyao/Rule-for-OCD/refs/heads/master/rule/Surge/Steam/Steam.list
     policy: Steam
     update_interval: 86400
 - rule_set:
